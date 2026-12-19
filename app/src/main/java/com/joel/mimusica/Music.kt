@@ -1,0 +1,121 @@
+package com.joel.mimusica
+
+import android.content.ContentUris
+import android.content.Context
+import android.net.Uri
+import android.provider.MediaStore
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Una canción guardada en el teléfono. */
+data class Song(
+    val id: Long,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val albumId: Long,
+    val duration: Long,
+    val uri: Uri,
+) {
+    val artUri: Uri
+        get() = ContentUris.withAppendedId(ALBUM_ART, albumId)
+
+    fun toMediaItem(): MediaItem = MediaItem.Builder()
+        .setMediaId(id.toString())
+        .setUri(uri)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(title)
+                .setArtist(artist)
+                .setAlbumTitle(album)
+                .setArtworkUri(artUri)
+                .build()
+        )
+        .build()
+
+    companion object {
+        private val ALBUM_ART: Uri = Uri.parse("content://media/external/audio/albumart")
+    }
+}
+
+data class Playlist(val id: String, val name: String, val ids: List<Long>)
+
+/** Lee la música que Android ya tiene indexada (carpeta Música, Descargas, tarjeta SD...). */
+object MusicRepository {
+    fun load(context: Context): List<Song> {
+        val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.ALBUM_ID,
+            MediaStore.Audio.Media.DURATION,
+        )
+        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 20000"
+        val out = ArrayList<Song>()
+        context.contentResolver.query(collection, projection, selection, null, null)?.use { c ->
+            val idCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+            val titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+            val artistCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+            val albumCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+            val albumIdCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+            val durCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+            while (c.moveToNext()) {
+                val id = c.getLong(idCol)
+                val artist = c.getString(artistCol)
+                out += Song(
+                    id = id,
+                    title = c.getString(titleCol)?.takeIf { it.isNotBlank() } ?: "Sin título",
+                    artist = if (artist.isNullOrBlank() || artist == "<unknown>") "Artista desconocido" else artist,
+                    album = c.getString(albumCol)?.takeIf { it.isNotBlank() } ?: "Sin álbum",
+                    albumId = c.getLong(albumIdCol),
+                    duration = c.getLong(durCol),
+                    uri = ContentUris.withAppendedId(collection, id),
+                )
+            }
+        }
+        return out.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+    }
+}
+
+/** Guarda favoritos y playlists en el teléfono. */
+class Store(context: Context) {
+    private val prefs = context.getSharedPreferences("mimusica", Context.MODE_PRIVATE)
+
+    fun likes(): Set<Long> =
+        (prefs.getStringSet("likes", null) ?: emptySet()).mapNotNull { it.toLongOrNull() }.toSet()
+
+    fun saveLikes(likes: Set<Long>) {
+        prefs.edit().putStringSet("likes", likes.map { it.toString() }.toSet()).apply()
+    }
+
+    fun playlists(): List<Playlist> = try {
+        val arr = JSONArray(prefs.getString("playlists", "[]"))
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            val ids = o.getJSONArray("ids")
+            Playlist(o.getString("id"), o.getString("name"), (0 until ids.length()).map { ids.getLong(it) })
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    fun savePlaylists(list: List<Playlist>) {
+        val arr = JSONArray()
+        list.forEach { p ->
+            val ids = JSONArray()
+            p.ids.forEach { ids.put(it) }
+            arr.put(JSONObject().put("id", p.id).put("name", p.name).put("ids", ids))
+        }
+        prefs.edit().putString("playlists", arr.toString()).apply()
+    }
+}
+
+fun formatTime(ms: Long): String {
+    if (ms <= 0) return "0:00"
+    val s = ms / 1000
+    return "%d:%02d".format(s / 60, s % 60)
+}
