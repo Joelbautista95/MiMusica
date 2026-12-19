@@ -41,6 +41,8 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Favorite
@@ -56,6 +58,7 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.AlertDialog
@@ -119,12 +122,15 @@ fun App(vm: MusicViewModel) {
     var detail by remember { mutableStateOf<Detail?>(null) }
     var nowPlayingOpen by rememberSaveable { mutableStateOf(false) }
     var menuSong by remember { mutableStateOf<Song?>(null) }
-    var addSong by remember { mutableStateOf<Song?>(null) }
+    var addSongs by remember { mutableStateOf<List<Song>?>(null) }
+    var selected by remember { mutableStateOf(setOf<Long>()) }
+    val selecting = selected.isNotEmpty()
+    val toggleSel: (Long) -> Unit = { id -> selected = if (id in selected) selected - id else selected + id }
     var newPlaylistOpen by remember { mutableStateOf(false) }
-    var newPlaylistSong by remember { mutableStateOf<Song?>(null) }
+    var newPlaylistSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
     var queueOpen by remember { mutableStateOf(false) }
     var addMusicOpen by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf<Song?>(null) }
+    var confirmDelete by remember { mutableStateOf<List<Song>?>(null) }
 
     // Ventana de Android para confirmar que se borra el archivo.
     val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
@@ -146,10 +152,31 @@ fun App(vm: MusicViewModel) {
     }
 
     BackHandler(enabled = nowPlayingOpen) { nowPlayingOpen = false }
-    BackHandler(enabled = !nowPlayingOpen && detail != null) { detail = null }
+    BackHandler(enabled = !nowPlayingOpen && detail != null && !selecting) { detail = null }
+    BackHandler(enabled = !nowPlayingOpen && selecting) { selected = emptySet() }
+    // Si cambias de pestaña o de álbum, se limpia la selección.
+    LaunchedEffect(tab, detail) { selected = emptySet() }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            if (selecting) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { selected = emptySet() }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Cancelar selección", tint = MaterialTheme.colorScheme.onBackground)
+                    }
+                    Text(
+                        if (selected.size == 1) "1 seleccionada" else "${selected.size} seleccionadas",
+                        fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = {
+                        val all = songsInView(vm, tab, query, detail).map { it.id }.toSet()
+                        selected = if (selected.containsAll(all)) emptySet() else all
+                    }) { Text("Todas", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold) }
+                }
+            }
             Box(Modifier.weight(1f)) {
                 val d = detail
                 if (d == null) {
@@ -161,11 +188,13 @@ fun App(vm: MusicViewModel) {
                         onQuery = { query = it },
                         onMenu = { menuSong = it },
                         onOpen = { detail = it },
-                        onNewPlaylist = { newPlaylistSong = null; newPlaylistOpen = true },
+                        onNewPlaylist = { newPlaylistSongs = emptyList(); newPlaylistOpen = true },
+                        selected = selected,
+                        onToggle = toggleSel,
                         onAdd = { addMusicOpen = true },
                     )
                 } else {
-                    DetailScreen(vm, d, onBack = { detail = null }, onMenu = { menuSong = it })
+                    DetailScreen(vm, d, onBack = { detail = null }, onMenu = { menuSong = it }, selected = selected, onToggle = toggleSel)
                 }
             }
             vm.importing?.let { text ->
@@ -178,7 +207,19 @@ fun App(vm: MusicViewModel) {
                     Text(text, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            vm.current?.let { MiniPlayer(vm, it, onOpen = { nowPlayingOpen = true }) }
+            if (selecting) {
+                val picked = vm.songs.filter { it.id in selected }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SelAction(Icons.AutoMirrored.Rounded.PlaylistAdd, "Playlist", Modifier.weight(1f)) { addSongs = picked }
+                    SelAction(Icons.Rounded.VisibilityOff, "Quitar", Modifier.weight(1f)) { vm.hideSongs(picked); selected = emptySet() }
+                    SelAction(Icons.Rounded.Delete, "Borrar", Modifier.weight(1f), red = true) { confirmDelete = picked }
+                }
+            } else {
+                vm.current?.let { MiniPlayer(vm, it, onOpen = { nowPlayingOpen = true }) }
+            }
             Spacer(Modifier.navigationBarsPadding())
         }
 
@@ -191,7 +232,7 @@ fun App(vm: MusicViewModel) {
                 vm = vm,
                 onClose = { nowPlayingOpen = false },
                 onMore = { menuSong = vm.current },
-                onAdd = { addSong = vm.current },
+                onAdd = { addSongs = listOfNotNull(vm.current) },
                 onQueue = { queueOpen = true },
             )
         }
@@ -210,7 +251,7 @@ fun App(vm: MusicViewModel) {
                     vm.toggleLike(s.id); menuSong = null
                     toast(if (liked) "Quitada de favoritos" else "Agregada a favoritos")
                 }
-                SheetItem("Agregar a playlist") { menuSong = null; addSong = s }
+                SheetItem("Agregar a playlist") { menuSong = null; addSongs = listOf(s) }
                 val d = detail
                 if (d != null && d.type == "playlist" && !nowPlayingOpen) {
                     SheetItem("Quitar de esta playlist") { vm.removeFromPlaylist(d.key, s.id); menuSong = null }
@@ -218,7 +259,8 @@ fun App(vm: MusicViewModel) {
                 SheetItem("Ver artista") { detail = Detail("artist", s.artist); nowPlayingOpen = false; menuSong = null }
                 SheetItem("Ver álbum") { detail = Detail("album", s.albumId.toString()); nowPlayingOpen = false; menuSong = null }
                 SheetItem("Quitar de la biblioteca") { vm.hideSong(s); menuSong = null }
-                SheetItem("Borrar del teléfono", red = true) { confirmDelete = s; menuSong = null }
+                SheetItem("Seleccionar varias") { selected = setOf(s.id); menuSong = null; nowPlayingOpen = false }
+                SheetItem("Borrar del teléfono", red = true) { confirmDelete = listOf(s); menuSong = null }
             }
         }
     }
@@ -256,10 +298,10 @@ fun App(vm: MusicViewModel) {
     confirmDelete?.let { s ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
-            title = { Text("¿Borrar \"${s.title}\" del teléfono?") },
-            text = { Text("El archivo se elimina de tu teléfono y no se puede recuperar. Si solo quieres dejar de verla, usa \"Quitar de la biblioteca\".") },
+            title = { Text(if (s.size == 1) "¿Borrar \"${s[0].title}\" del teléfono?" else "¿Borrar ${s.size} canciones del teléfono?") },
+            text = { Text("Los archivos se eliminan de tu teléfono y no se pueden recuperar. Si solo quieres dejar de verlos, usa \"Quitar\".") },
             confirmButton = {
-                TextButton(onClick = { confirmDelete = null; vm.deleteFromPhone(s) }) {
+                TextButton(onClick = { confirmDelete = null; vm.deleteFromPhone(s); selected = emptySet() }) {
                     Text("Borrar", color = MaterialTheme.colorScheme.primary)
                 }
             },
@@ -268,15 +310,17 @@ fun App(vm: MusicViewModel) {
     }
 
     // ---------- Agregar a playlist ----------
-    addSong?.let { s ->
-        ModalBottomSheet(onDismissRequest = { addSong = null }) {
+    addSongs?.let { list ->
+        val n = list.size
+        ModalBottomSheet(onDismissRequest = { addSongs = null }) {
             Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-                Text("Agregar a playlist", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (n == 1) "Agregar a playlist" else "Agregar $n canciones a playlist", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
-                SheetItem("+ Nueva playlist", red = true) { newPlaylistSong = s; newPlaylistOpen = true; addSong = null }
+                SheetItem("+ Nueva playlist", red = true) { newPlaylistSongs = list; newPlaylistOpen = true; addSongs = null }
                 vm.playlists.forEach { p ->
                     SheetItem("${p.name}  ·  ${p.ids.size}") {
-                        vm.addToPlaylist(p.id, s.id); addSong = null; toast("Agregada a ${p.name}")
+                        vm.addToPlaylist(p.id, list.map { it.id }); addSongs = null; selected = emptySet()
+                        toast(if (n == 1) "Agregada a ${p.name}" else "$n canciones agregadas a ${p.name}")
                     }
                 }
             }
@@ -294,9 +338,10 @@ fun App(vm: MusicViewModel) {
             },
             confirmButton = {
                 TextButton(enabled = name.isNotBlank(), onClick = {
-                    vm.createPlaylist(name, newPlaylistSong?.id)
+                    vm.createPlaylist(name, newPlaylistSongs.map { it.id })
+                    selected = emptySet()
                     newPlaylistOpen = false
-                    toast(if (newPlaylistSong != null) "Agregada a ${name.trim()}" else "Playlist creada")
+                    toast(if (newPlaylistSongs.isNotEmpty()) "Agregadas a ${name.trim()}" else "Playlist creada")
                 }) { Text("Crear") }
             },
             dismissButton = { TextButton(onClick = { newPlaylistOpen = false }) { Text("Cancelar") } },
@@ -372,7 +417,10 @@ private fun Library(
     onOpen: (Detail) -> Unit,
     onNewPlaylist: () -> Unit,
     onAdd: () -> Unit,
+    selected: Set<Long>,
+    onToggle: (Long) -> Unit,
 ) {
+    val selecting = selected.isNotEmpty()
     val currentId = vm.current?.id
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp)) {
         item {
@@ -419,7 +467,12 @@ private fun Library(
                     item { EmptyMessage(if (tab == 4) "Toca el corazón en una canción para guardarla aquí." else "Nada coincide con tu búsqueda.") }
                 }
                 itemsIndexed(list, key = { _, s -> s.id }) { i, s ->
-                    SongRow(s, s.id == currentId, onClick = { vm.play(list, i, from) }, onMore = { onMenu(s) })
+                    SongRow(
+                        s, s.id == currentId,
+                        onClick = { if (selecting) onToggle(s.id) else vm.play(list, i, from) },
+                        onMore = { onMenu(s) },
+                        selecting = selecting, selected = s.id in selected, onLongClick = { onToggle(s.id) },
+                    )
                 }
             }
             1 -> {
@@ -519,7 +572,15 @@ private fun EmptyMessage(text: String) {
 // ---------- Álbum / artista / playlist ----------
 
 @Composable
-private fun DetailScreen(vm: MusicViewModel, detail: Detail, onBack: () -> Unit, onMenu: (Song) -> Unit) {
+private fun DetailScreen(
+    vm: MusicViewModel,
+    detail: Detail,
+    onBack: () -> Unit,
+    onMenu: (Song) -> Unit,
+    selected: Set<Long>,
+    onToggle: (Long) -> Unit,
+) {
+    val selecting = selected.isNotEmpty()
     val playlist = if (detail.type == "playlist") vm.playlists.find { it.id == detail.key } else null
     if (detail.type == "playlist" && playlist == null) {
         LaunchedEffect(detail) { onBack() }
@@ -590,7 +651,12 @@ private fun DetailScreen(vm: MusicViewModel, detail: Detail, onBack: () -> Unit,
             if (songs.isEmpty()) EmptyMessage("Todavía no hay canciones aquí. Usa los tres puntos de una canción para agregarla.")
         }
         itemsIndexed(songs, key = { _, s -> s.id }) { i, s ->
-            SongRow(s, s.id == currentId, onClick = { vm.play(songs, i, title) }, onMore = { onMenu(s) })
+            SongRow(
+                s, s.id == currentId,
+                onClick = { if (selecting) onToggle(s.id) else vm.play(songs, i, title) },
+                onMore = { onMenu(s) },
+                selecting = selecting, selected = s.id in selected, onLongClick = { onToggle(s.id) },
+            )
         }
     }
 
@@ -747,5 +813,38 @@ fun PermissionScreen(onAsk: () -> Unit, onSettings: () -> Unit) {
         Spacer(Modifier.height(24.dp))
         Pill("Dar permiso", Icons.Rounded.LibraryMusic, primary = true, modifier = Modifier.fillMaxWidth(), onClick = onAsk)
         TextButton(onClick = onSettings) { Text("Abrir ajustes de la app", color = MaterialTheme.colorScheme.primary) }
+    }
+}
+
+/** Canciones que se ven ahora en pantalla (para "Seleccionar todas"). */
+private fun songsInView(vm: MusicViewModel, tab: Int, query: String, detail: Detail?): List<Song> {
+    if (detail != null) {
+        return when (detail.type) {
+            "album" -> vm.songs.filter { it.albumId.toString() == detail.key }
+            "artist" -> vm.songs.filter { it.artist == detail.key }
+            else -> vm.playlists.find { it.id == detail.key }?.ids?.mapNotNull { vm.songById(it) } ?: emptyList()
+        }
+    }
+    return when (tab) {
+        0 -> vm.songs.matching(query)
+        4 -> vm.songs.filter { it.id in vm.likes }.matching(query)
+        else -> emptyList()
+    }
+}
+
+@Composable
+private fun SelAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, red: Boolean = false, onClick: () -> Unit) {
+    val color = if (red) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
+    Column(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, contentDescription = null, tint = color)
+        Spacer(Modifier.height(4.dp))
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = color)
     }
 }

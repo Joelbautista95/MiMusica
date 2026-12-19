@@ -65,7 +65,6 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     /** Pedido de Android para confirmar el borrado de un archivo. */
     var pendingDelete by mutableStateOf<IntentSender?>(null)
         private set
-    private var pendingDeleteSong: Song? = null
 
     /** Aviso corto para mostrar en pantalla. */
     var message by mutableStateOf<String?>(null)
@@ -255,19 +254,21 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Quita la canción de la app; el archivo se queda en el teléfono. */
-    fun hideSong(song: Song) {
-        dropFromQueue(song.id)
-        if (song.imported) {
-            store.saveImported(store.imported().filterNot { it.id == song.id })
-        } else {
-            val h = store.hidden() + song.id
-            store.saveHidden(h)
-            hiddenCount = h.size
-        }
-        message = "Quitada de la biblioteca (el archivo sigue en tu teléfono)"
+    /** Quita canciones de la app; los archivos se quedan en el teléfono. */
+    fun hideSongs(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        songs.forEach { dropFromQueue(it.id) }
+        val importedIds = songs.filter { it.imported }.map { it.id }.toSet()
+        if (importedIds.isNotEmpty()) store.saveImported(store.imported().filterNot { it.id in importedIds })
+        val h = store.hidden() + songs.filterNot { it.imported }.map { it.id }
+        store.saveHidden(h)
+        hiddenCount = h.size
+        message = if (songs.size == 1) "Quitada de la biblioteca (el archivo sigue en tu teléfono)"
+        else "${songs.size} canciones quitadas de la biblioteca"
         load()
     }
+
+    fun hideSong(song: Song) = hideSongs(listOf(song))
 
     fun showHidden() {
         store.saveHidden(emptySet())
@@ -276,58 +277,74 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         load()
     }
 
-    /** Borra el archivo del teléfono. Android pide confirmación al usuario. */
-    fun deleteFromPhone(song: Song) {
-        val ctx = getApplication<Application>()
-        val cr = ctx.contentResolver
-        try {
-            if (song.imported) {
-                val ok = DocumentsContract.deleteDocument(cr, song.uri)
-                if (ok) finishDelete(song) else message = "No se pudo borrar este archivo"
-            } else if (Build.VERSION.SDK_INT >= 30) {
-                pendingDeleteSong = song
-                pendingDelete = MediaStore.createDeleteRequest(cr, listOf(song.uri)).intentSender
-            } else {
+    private var pendingDeleteSongs: List<Song> = emptyList()
+
+    /** Borra los archivos del teléfono. Android pide confirmación una sola vez. */
+    fun deleteFromPhone(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        val cr = getApplication<Application>().contentResolver
+        val deleted = ArrayList<Song>()
+        var failed = 0
+        // Las que agregaste con el botón + se borran directo.
+        songs.filter { it.imported }.forEach { s ->
+            val ok = try { DocumentsContract.deleteDocument(cr, s.uri) } catch (_: Exception) { false }
+            if (ok) deleted += s else failed++
+        }
+        val phone = songs.filterNot { it.imported }
+        if (phone.isNotEmpty()) {
+            if (Build.VERSION.SDK_INT >= 30) {
                 try {
-                    cr.delete(song.uri, null, null)
-                    finishDelete(song)
-                } catch (e: SecurityException) {
-                    if (Build.VERSION.SDK_INT >= 29 && e is RecoverableSecurityException) {
-                        pendingDeleteSong = song
-                        pendingDelete = e.userAction.actionIntent.intentSender
-                    } else {
-                        message = "Android no permitió borrar este archivo"
+                    pendingDeleteSongs = phone
+                    pendingDelete = MediaStore.createDeleteRequest(cr, phone.map { it.uri }).intentSender
+                } catch (_: Exception) {
+                    pendingDeleteSongs = emptyList()
+                    failed += phone.size
+                }
+            } else {
+                for (s in phone) {
+                    try {
+                        cr.delete(s.uri, null, null); deleted += s
+                    } catch (e: SecurityException) {
+                        if (Build.VERSION.SDK_INT >= 29 && e is RecoverableSecurityException && pendingDelete == null) {
+                            pendingDeleteSongs = listOf(s)
+                            pendingDelete = e.userAction.actionIntent.intentSender
+                        } else failed++
+                    } catch (_: Exception) {
+                        failed++
                     }
                 }
             }
-        } catch (e: Exception) {
-            message = "No se pudo borrar este archivo"
         }
+        if (deleted.isNotEmpty()) finishDelete(deleted)
+        if (failed > 0) message = "No se pudieron borrar $failed canciones"
     }
+
+    fun deleteFromPhone(song: Song) = deleteFromPhone(listOf(song))
 
     /** Respuesta de la ventana de confirmación de Android. */
     fun onDeleteResult(confirmed: Boolean) {
-        val song = pendingDeleteSong
+        val songs = pendingDeleteSongs
         pendingDelete = null
-        pendingDeleteSong = null
-        if (confirmed && song != null) {
+        pendingDeleteSongs = emptyList()
+        if (confirmed && songs.isNotEmpty()) {
             // En Android 10 hay que repetir el borrado después de dar permiso.
             if (Build.VERSION.SDK_INT == 29) {
-                try { getApplication<Application>().contentResolver.delete(song.uri, null, null) } catch (_: Exception) { }
+                songs.forEach { try { getApplication<Application>().contentResolver.delete(it.uri, null, null) } catch (_: Exception) { } }
             }
-            finishDelete(song)
+            finishDelete(songs)
         }
     }
 
-    private fun finishDelete(song: Song) {
-        dropFromQueue(song.id)
-        if (song.imported) store.saveImported(store.imported().filterNot { it.id == song.id })
-        song.artFile?.path?.let { try { java.io.File(it).delete() } catch (_: Exception) { } }
-        likes = likes - song.id
+    private fun finishDelete(songs: List<Song>) {
+        val ids = songs.map { it.id }.toSet()
+        ids.forEach { dropFromQueue(it) }
+        if (songs.any { it.imported }) store.saveImported(store.imported().filterNot { it.id in ids })
+        songs.forEach { s -> s.artFile?.path?.let { try { java.io.File(it).delete() } catch (_: Exception) { } } }
+        likes = likes - ids
         store.saveLikes(likes)
-        playlists = playlists.map { it.copy(ids = it.ids - song.id) }
+        playlists = playlists.map { p -> p.copy(ids = p.ids.filterNot { it in ids }) }
         store.savePlaylists(playlists)
-        message = "Canción borrada del teléfono"
+        message = if (songs.size == 1) "Canción borrada del teléfono" else "${songs.size} canciones borradas del teléfono"
         load()
     }
 
@@ -346,14 +363,14 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         store.saveLikes(likes)
     }
 
-    fun createPlaylist(name: String, firstSong: Long?) {
-        val p = Playlist(System.currentTimeMillis().toString(36), name.trim(), listOfNotNull(firstSong))
+    fun createPlaylist(name: String, songIds: List<Long>) {
+        val p = Playlist(System.currentTimeMillis().toString(36), name.trim(), songIds.distinct())
         playlists = playlists + p
         store.savePlaylists(playlists)
     }
 
-    fun addToPlaylist(playlistId: String, songId: Long) {
-        playlists = playlists.map { if (it.id == playlistId && songId !in it.ids) it.copy(ids = it.ids + songId) else it }
+    fun addToPlaylist(playlistId: String, songIds: List<Long>) {
+        playlists = playlists.map { p -> if (p.id == playlistId) p.copy(ids = p.ids + songIds.filterNot { it in p.ids }) else p }
         store.savePlaylists(playlists)
     }
 
