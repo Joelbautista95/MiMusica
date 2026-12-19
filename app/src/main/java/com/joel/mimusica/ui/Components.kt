@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -189,14 +190,18 @@ fun MiniPlayer(vm: MusicViewModel, song: Song, onOpen: () -> Unit) {
                 Text(song.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(song.artist, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            IconButton(onClick = vm::previous) {
+                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Anterior", tint = MaterialTheme.colorScheme.onBackground)
+            }
             IconButton(onClick = vm::toggle) {
                 Icon(
                     if (vm.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (vm.isPlaying) "Pausa" else "Reproducir",
+                    tint = MaterialTheme.colorScheme.onBackground,
                 )
             }
             IconButton(onClick = vm::next) {
-                Icon(Icons.Rounded.SkipNext, contentDescription = "Siguiente")
+                Icon(Icons.Rounded.SkipNext, contentDescription = "Siguiente", tint = MaterialTheme.colorScheme.onBackground)
             }
         }
         val progress = if (vm.duration > 0) (vm.position.toFloat() / vm.duration).coerceIn(0f, 1f) else 0f

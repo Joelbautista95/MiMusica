@@ -510,12 +510,12 @@ private fun NowPlaying(vm: MusicViewModel, onClose: () -> Unit, onMore: () -> Un
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Cerrar", modifier = Modifier.size(30.dp)) }
+            IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Cerrar", tint = ink, modifier = Modifier.size(30.dp)) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Reproduciendo desde", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(vm.playingFrom, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            IconButton(onClick = onMore) { Icon(Icons.Rounded.MoreVert, contentDescription = "Más opciones") }
+            IconButton(onClick = onMore) { Icon(Icons.Rounded.MoreVert, contentDescription = "Más opciones", tint = ink) }
         }
 
         Box(
@@ -570,11 +570,11 @@ private fun NowPlaying(vm: MusicViewModel, onClose: () -> Unit, onMore: () -> Un
                 Icon(Icons.Rounded.Shuffle, contentDescription = if (vm.shuffle) "Aleatorio activado" else "Aleatorio", tint = if (vm.shuffle) red else ink)
             }
             IconButton(onClick = vm::previous, modifier = Modifier.size(56.dp)) {
-                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Anterior", modifier = Modifier.size(36.dp))
+                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Anterior", tint = ink, modifier = Modifier.size(36.dp))
             }
             RoundPlayButton(vm.isPlaying, vm::toggle)
             IconButton(onClick = vm::next, modifier = Modifier.size(56.dp)) {
-                Icon(Icons.Rounded.SkipNext, contentDescription = "Siguiente", modifier = Modifier.size(36.dp))
+                Icon(Icons.Rounded.SkipNext, contentDescription = "Siguiente", tint = ink, modifier = Modifier.size(36.dp))
             }
             IconButton(onClick = vm::cycleRepeat) {
                 Icon(
