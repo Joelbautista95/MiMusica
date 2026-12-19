@@ -2,6 +2,8 @@ package com.joel.mimusica.ui
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -35,7 +37,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -115,6 +120,18 @@ fun App(vm: MusicViewModel) {
     var newPlaylistOpen by remember { mutableStateOf(false) }
     var newPlaylistSong by remember { mutableStateOf<Song?>(null) }
     var queueOpen by remember { mutableStateOf(false) }
+    var addMusicOpen by remember { mutableStateOf(false) }
+
+    // Selector de archivos de Android: MP3, M4A, FLAC, OGG, WAV, AAC, OPUS…
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        vm.importFiles(uris)
+    }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri?.let { vm.importFolder(it) }
+    }
+    LaunchedEffect(vm.message) {
+        vm.message?.let { toast(it); vm.message = null }
+    }
 
     BackHandler(enabled = nowPlayingOpen) { nowPlayingOpen = false }
     BackHandler(enabled = !nowPlayingOpen && detail != null) { detail = null }
@@ -133,9 +150,20 @@ fun App(vm: MusicViewModel) {
                         onMenu = { menuSong = it },
                         onOpen = { detail = it },
                         onNewPlaylist = { newPlaylistSong = null; newPlaylistOpen = true },
+                        onAdd = { addMusicOpen = true },
                     )
                 } else {
                     DetailScreen(vm, d, onBack = { detail = null }, onMenu = { menuSong = it })
+                }
+            }
+            vm.importing?.let { text ->
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(text, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             vm.current?.let { MiniPlayer(vm, it, onOpen = { nowPlayingOpen = true }) }
@@ -177,6 +205,32 @@ fun App(vm: MusicViewModel) {
                 }
                 SheetItem("Ver artista") { detail = Detail("artist", s.artist); nowPlayingOpen = false; menuSong = null }
                 SheetItem("Ver álbum") { detail = Detail("album", s.albumId.toString()); nowPlayingOpen = false; menuSong = null }
+                if (s.imported) {
+                    SheetItem("Quitar de la app", red = true) { vm.removeImported(s); menuSong = null }
+                }
+            }
+        }
+    }
+
+    // ---------- Agregar música ----------
+    if (addMusicOpen) {
+        ModalBottomSheet(onDismissRequest = { addMusicOpen = false }) {
+            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+                Text("Agregar música", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text("MP3, M4A, FLAC, OGG, WAV, AAC y OPUS", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                AddOption(Icons.Rounded.AudioFile, "Elegir archivos", "Selecciona una o varias canciones") {
+                    addMusicOpen = false
+                    pickFiles.launch(arrayOf("audio/*"))
+                }
+                AddOption(Icons.Rounded.Folder, "Elegir una carpeta", "Agrega todas las canciones de una carpeta") {
+                    addMusicOpen = false
+                    pickFolder.launch(null)
+                }
+                AddOption(Icons.Rounded.Refresh, "Buscar en el teléfono", "Vuelve a revisar la carpeta Música y Descargas") {
+                    addMusicOpen = false
+                    vm.load()
+                }
             }
         }
     }
@@ -249,6 +303,30 @@ private fun SheetItem(text: String, red: Boolean = false, onClick: () -> Unit) {
     )
 }
 
+@Composable
+private fun AddOption(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 // ---------- Biblioteca ----------
 
 @Composable
@@ -261,14 +339,18 @@ private fun Library(
     onMenu: (Song) -> Unit,
     onOpen: (Detail) -> Unit,
     onNewPlaylist: () -> Unit,
+    onAdd: () -> Unit,
 ) {
     val currentId = vm.current?.id
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Biblioteca", fontSize = 32.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                IconButton(onClick = vm::load) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Buscar música nueva", tint = MaterialTheme.colorScheme.primary)
+                Box(
+                    Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.primary).clickable(onClick = onAdd),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "Agregar música", tint = MaterialTheme.colorScheme.onPrimary)
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -288,7 +370,10 @@ private fun Library(
             return@LazyColumn
         }
         if (vm.songs.isEmpty()) {
-            item { EmptyMessage("No encontré música en tu teléfono. Copia tus archivos a la carpeta Música (Music) y toca el botón de actualizar.") }
+            item {
+                EmptyMessage("Todavía no hay canciones. Toca el botón rojo + para elegir tus archivos MP3, M4A, FLAC u otra carpeta con música.")
+                Pill("Agregar música", Icons.Rounded.Add, primary = true, modifier = Modifier.fillMaxWidth(), onClick = onAdd)
+            }
             return@LazyColumn
         }
 

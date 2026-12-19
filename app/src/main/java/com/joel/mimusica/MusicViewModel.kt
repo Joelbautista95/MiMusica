@@ -2,6 +2,8 @@ package com.joel.mimusica
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -47,6 +49,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     var playingFrom by mutableStateOf("Biblioteca")
         private set
 
+    /** Texto de progreso mientras se agregan canciones (null = no está agregando). */
+    var importing by mutableStateOf<String?>(null)
+        private set
+
+    /** Aviso corto para mostrar en pantalla. */
+    var message by mutableStateOf<String?>(null)
+
     private var byId: Map<Long, Song> = emptyMap()
     private var controller: MediaController? = null
     private val controllerFuture: ListenableFuture<MediaController>
@@ -78,7 +87,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     fun load() {
         viewModelScope.launch {
             val list = withContext(Dispatchers.IO) {
-                try { MusicRepository.load(getApplication()) } catch (_: Exception) { emptyList() }
+                val phone = try { MusicRepository.load(getApplication()) } catch (_: Exception) { emptyList() }
+                // Une lo que encontró Android con lo que agregaste tú, sin repetir canciones.
+                val known = phone.map { "${it.title.lowercase()}|${it.artist.lowercase()}|${it.duration / 2000}" }.toHashSet()
+                val extra = store.imported().filter { "${it.title.lowercase()}|${it.artist.lowercase()}|${it.duration / 2000}" !in known }
+                (phone + extra).sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
             }
             songs = list
             byId = list.associateBy { it.id }
@@ -176,6 +189,64 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             it.seekTo(queueIndex, 0L)
             it.play()
         }
+    }
+
+    // ---------- Agregar música con el botón + ----------
+
+    fun importFiles(uris: List<Uri>) {
+        if (uris.isEmpty() || importing != null) return
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            importing = "Agregando canciones…"
+            val saved = store.imported().associateBy { it.uri.toString() }.toMutableMap()
+            var added = 0
+            withContext(Dispatchers.IO) {
+                uris.forEachIndexed { i, u ->
+                    try {
+                        ctx.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    } catch (_: Exception) {
+                        // Archivos dentro de una carpeta ya tienen permiso por la carpeta.
+                    }
+                    if (u.toString() !in saved) {
+                        Importer.readSong(ctx, u)?.let { saved[u.toString()] = it; added++ }
+                    }
+                    withContext(Dispatchers.Main) { importing = "Agregando ${i + 1} de ${uris.size}…" }
+                }
+                store.saveImported(saved.values.toList())
+            }
+            importing = null
+            message = when (added) {
+                0 -> "Esas canciones ya estaban en tu biblioteca"
+                1 -> "1 canción agregada"
+                else -> "$added canciones agregadas"
+            }
+            load()
+        }
+    }
+
+    fun importFolder(tree: Uri) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                ctx.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {
+            }
+            importing = "Buscando canciones en la carpeta…"
+            val uris = withContext(Dispatchers.IO) {
+                try { Importer.listFolder(ctx, tree) } catch (_: Exception) { emptyList() }
+            }
+            importing = null
+            if (uris.isEmpty()) message = "No encontré canciones en esa carpeta" else importFiles(uris)
+        }
+    }
+
+    fun removeImported(song: Song) {
+        store.saveImported(store.imported().filterNot { it.id == song.id })
+        song.artFile?.path?.let { try { java.io.File(it).delete() } catch (_: Exception) { } }
+        likes = likes - song.id
+        store.saveLikes(likes)
+        message = "Quitada de la app (el archivo sigue en tu teléfono)"
+        load()
     }
 
     // ---------- Favoritos y playlists ----------
