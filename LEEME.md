@@ -1,4 +1,4 @@
-# Mi Música (Android)
+# Disco (Android)
 
 Reproductor de música para Android que usa las canciones guardadas en tu teléfono. No necesita internet ni suscripción.
 

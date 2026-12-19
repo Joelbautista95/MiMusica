@@ -704,7 +704,7 @@ fun PermissionScreen(onAsk: () -> Unit, onSettings: () -> Unit) {
     ) {
         DiscArt(Modifier.size(120.dp))
         Spacer(Modifier.height(24.dp))
-        Text("Mi Música", fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
+        Text("Disco", fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         Text(
             "Para mostrar tus canciones, la app necesita permiso para leer la música de tu teléfono. No sube nada a internet.",

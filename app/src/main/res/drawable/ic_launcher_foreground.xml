@@ -3,14 +3,21 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Disco blanco con centro rojo -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,30a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z" />
-    <path
-        android:fillColor="#D7192F"
-        android:pathData="M54,47a7,7 0,1 1,0 14a7,7 0,1 1,0 -14z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,52a2,2 0,1 1,0 4a2,2 0,1 1,0 -4z" />
+    <!-- Logo Disco (opción K): vinil con B en la etiqueta y la J como brazo del tocadiscos -->
+    <group
+        android:scaleX="0.62"
+        android:scaleY="0.62"
+        android:translateX="23"
+        android:translateY="23">
+        <path android:fillColor="#111111" android:pathData="M50,20a30,30 0,1 1,0 60a30,30 0,1 1,0 -60z" />
+        <path android:strokeColor="#24FFFFFF" android:strokeWidth="0.8" android:pathData="M50,25a25,25 0,1 1,0 50a25,25 0,1 1,0 -50z" />
+        <path android:strokeColor="#24FFFFFF" android:strokeWidth="0.8" android:pathData="M50,30a20,20 0,1 1,0 40a20,20 0,1 1,0 -40z" />
+        <path android:strokeColor="#73FFFFFF" android:strokeWidth="1.4" android:strokeLineCap="round" android:pathData="M50,23 A27,27 0 0,1 74,38" />
+        <path android:fillColor="#D7192F" android:pathData="M50,39a11,11 0,1 1,0 22a11,11 0,1 1,0 -22z" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M46.6,45.4 V54.6 M46.6,45.4 H50.3 A2.3,2.3 0 0,1 50.3,50 H46.6 M46.6,50 H50.8 A2.3,2.3 0 0,1 50.8,54.6 H46.6" />
+        <path android:strokeColor="#111111" android:strokeWidth="5.5" android:strokeLineCap="round" android:pathData="M84,12 V44 A9,9 0 0,1 66,44 V41" />
+        <path android:fillColor="#111111" android:pathData="M84,7a5,5 0,1 1,0 10a5,5 0,1 1,0 -10z" />
+        <path android:fillColor="#D7192F" android:pathData="M66,37.8a2.2,2.2 0,1 1,0 4.4a2.2,2.2 0,1 1,0 -4.4z" />
+    </group>
 </vector>
