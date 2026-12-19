@@ -2,8 +2,13 @@ package com.joel.mimusica
 
 import android.app.Application
 import android.content.ComponentName
+import android.app.RecoverableSecurityException
 import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
+import android.os.Build
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -53,6 +58,15 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     var importing by mutableStateOf<String?>(null)
         private set
 
+    /** Cuántas canciones están ocultas. */
+    var hiddenCount by mutableIntStateOf(store.hidden().size)
+        private set
+
+    /** Pedido de Android para confirmar el borrado de un archivo. */
+    var pendingDelete by mutableStateOf<IntentSender?>(null)
+        private set
+    private var pendingDeleteSong: Song? = null
+
     /** Aviso corto para mostrar en pantalla. */
     var message by mutableStateOf<String?>(null)
 
@@ -91,7 +105,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 // Une lo que encontró Android con lo que agregaste tú, sin repetir canciones.
                 val known = phone.map { "${it.title.lowercase()}|${it.artist.lowercase()}|${it.duration / 2000}" }.toHashSet()
                 val extra = store.imported().filter { "${it.title.lowercase()}|${it.artist.lowercase()}|${it.duration / 2000}" !in known }
-                (phone + extra).sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+                val hidden = store.hidden()
+                (phone + extra).filter { it.id !in hidden }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
             }
             songs = list
             byId = list.associateBy { it.id }
@@ -240,13 +255,88 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun removeImported(song: Song) {
-        store.saveImported(store.imported().filterNot { it.id == song.id })
+    /** Quita la canción de la app; el archivo se queda en el teléfono. */
+    fun hideSong(song: Song) {
+        dropFromQueue(song.id)
+        if (song.imported) {
+            store.saveImported(store.imported().filterNot { it.id == song.id })
+        } else {
+            val h = store.hidden() + song.id
+            store.saveHidden(h)
+            hiddenCount = h.size
+        }
+        message = "Quitada de la biblioteca (el archivo sigue en tu teléfono)"
+        load()
+    }
+
+    fun showHidden() {
+        store.saveHidden(emptySet())
+        hiddenCount = 0
+        message = "Canciones ocultas de nuevo visibles"
+        load()
+    }
+
+    /** Borra el archivo del teléfono. Android pide confirmación al usuario. */
+    fun deleteFromPhone(song: Song) {
+        val ctx = getApplication<Application>()
+        val cr = ctx.contentResolver
+        try {
+            if (song.imported) {
+                val ok = DocumentsContract.deleteDocument(cr, song.uri)
+                if (ok) finishDelete(song) else message = "No se pudo borrar este archivo"
+            } else if (Build.VERSION.SDK_INT >= 30) {
+                pendingDeleteSong = song
+                pendingDelete = MediaStore.createDeleteRequest(cr, listOf(song.uri)).intentSender
+            } else {
+                try {
+                    cr.delete(song.uri, null, null)
+                    finishDelete(song)
+                } catch (e: SecurityException) {
+                    if (Build.VERSION.SDK_INT >= 29 && e is RecoverableSecurityException) {
+                        pendingDeleteSong = song
+                        pendingDelete = e.userAction.actionIntent.intentSender
+                    } else {
+                        message = "Android no permitió borrar este archivo"
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            message = "No se pudo borrar este archivo"
+        }
+    }
+
+    /** Respuesta de la ventana de confirmación de Android. */
+    fun onDeleteResult(confirmed: Boolean) {
+        val song = pendingDeleteSong
+        pendingDelete = null
+        pendingDeleteSong = null
+        if (confirmed && song != null) {
+            // En Android 10 hay que repetir el borrado después de dar permiso.
+            if (Build.VERSION.SDK_INT == 29) {
+                try { getApplication<Application>().contentResolver.delete(song.uri, null, null) } catch (_: Exception) { }
+            }
+            finishDelete(song)
+        }
+    }
+
+    private fun finishDelete(song: Song) {
+        dropFromQueue(song.id)
+        if (song.imported) store.saveImported(store.imported().filterNot { it.id == song.id })
         song.artFile?.path?.let { try { java.io.File(it).delete() } catch (_: Exception) { } }
         likes = likes - song.id
         store.saveLikes(likes)
-        message = "Quitada de la app (el archivo sigue en tu teléfono)"
+        playlists = playlists.map { it.copy(ids = it.ids - song.id) }
+        store.savePlaylists(playlists)
+        message = "Canción borrada del teléfono"
         load()
+    }
+
+    /** Saca la canción de la cola de reproducción si estaba ahí. */
+    private fun dropFromQueue(id: Long) {
+        val c = controller ?: return
+        for (i in c.mediaItemCount - 1 downTo 0) {
+            if (c.getMediaItemAt(i).mediaId == id.toString()) c.removeMediaItem(i)
+        }
     }
 
     // ---------- Favoritos y playlists ----------

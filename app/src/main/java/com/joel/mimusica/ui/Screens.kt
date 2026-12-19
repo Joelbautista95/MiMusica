@@ -1,8 +1,10 @@
 package com.joel.mimusica.ui
 
+import android.app.Activity
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.AlertDialog
@@ -121,6 +124,15 @@ fun App(vm: MusicViewModel) {
     var newPlaylistSong by remember { mutableStateOf<Song?>(null) }
     var queueOpen by remember { mutableStateOf(false) }
     var addMusicOpen by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf<Song?>(null) }
+
+    // Ventana de Android para confirmar que se borra el archivo.
+    val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        vm.onDeleteResult(r.resultCode == Activity.RESULT_OK)
+    }
+    LaunchedEffect(vm.pendingDelete) {
+        vm.pendingDelete?.let { deleteLauncher.launch(IntentSenderRequest.Builder(it).build()) }
+    }
 
     // Selector de archivos de Android: MP3, M4A, FLAC, OGG, WAV, AAC, OPUS…
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -205,9 +217,8 @@ fun App(vm: MusicViewModel) {
                 }
                 SheetItem("Ver artista") { detail = Detail("artist", s.artist); nowPlayingOpen = false; menuSong = null }
                 SheetItem("Ver álbum") { detail = Detail("album", s.albumId.toString()); nowPlayingOpen = false; menuSong = null }
-                if (s.imported) {
-                    SheetItem("Quitar de la app", red = true) { vm.removeImported(s); menuSong = null }
-                }
+                SheetItem("Quitar de la biblioteca") { vm.hideSong(s); menuSong = null }
+                SheetItem("Borrar del teléfono", red = true) { confirmDelete = s; menuSong = null }
             }
         }
     }
@@ -231,8 +242,29 @@ fun App(vm: MusicViewModel) {
                     addMusicOpen = false
                     vm.load()
                 }
+                if (vm.hiddenCount > 0) {
+                    AddOption(Icons.Rounded.Visibility, "Mostrar canciones quitadas", "${vm.hiddenCount} canciones que quitaste de la biblioteca") {
+                        addMusicOpen = false
+                        vm.showHidden()
+                    }
+                }
             }
         }
+    }
+
+    // ---------- Confirmar borrado ----------
+    confirmDelete?.let { s ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("¿Borrar \"${s.title}\" del teléfono?") },
+            text = { Text("El archivo se elimina de tu teléfono y no se puede recuperar. Si solo quieres dejar de verla, usa \"Quitar de la biblioteca\".") },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = null; vm.deleteFromPhone(s) }) {
+                    Text("Borrar", color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancelar") } },
+        )
     }
 
     // ---------- Agregar a playlist ----------

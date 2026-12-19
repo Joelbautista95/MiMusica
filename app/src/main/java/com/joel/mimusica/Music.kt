@@ -96,6 +96,14 @@ class Store(context: Context) {
     fun likes(): Set<Long> =
         (prefs.getStringSet("likes", null) ?: emptySet()).mapNotNull { it.toLongOrNull() }.toSet()
 
+    /** Canciones que quitaste de la biblioteca (siguen en el teléfono). */
+    fun hidden(): Set<Long> =
+        (prefs.getStringSet("hidden", null) ?: emptySet()).mapNotNull { it.toLongOrNull() }.toSet()
+
+    fun saveHidden(ids: Set<Long>) {
+        prefs.edit().putStringSet("hidden", ids.map { it.toString() }.toSet()).apply()
+    }
+
     fun saveLikes(likes: Set<Long>) {
         prefs.edit().putStringSet("likes", likes.map { it.toString() }.toSet()).apply()
     }
