@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -205,28 +206,40 @@ fun MiniPlayer(vm: MusicViewModel, song: Song, onOpen: () -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onOpen)
-                .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Cover(song.artUri, 42.dp, 6.dp)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(song.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(song.artist, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            IconButton(onClick = vm::previous) {
-                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Anterior", tint = MaterialTheme.colorScheme.onBackground)
-            }
-            IconButton(onClick = vm::toggle) {
-                Icon(
-                    if (vm.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (vm.isPlaying) "Pausa" else "Reproducir",
-                    tint = MaterialTheme.colorScheme.onBackground,
+            Cover(song.artUri, 56.dp, 8.dp)
+            // Título y botones centrados en la tarjeta.
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    song.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onBackground,
                 )
+                Text(
+                    song.artist, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = vm::previous) {
+                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "Anterior", tint = MaterialTheme.colorScheme.onBackground)
+                    }
+                    IconButton(onClick = vm::toggle) {
+                        Icon(
+                            if (vm.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (vm.isPlaying) "Pausa" else "Reproducir",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                    IconButton(onClick = vm::next) {
+                        Icon(Icons.Rounded.SkipNext, contentDescription = "Siguiente", tint = MaterialTheme.colorScheme.onBackground)
+                    }
+                }
             }
-            IconButton(onClick = vm::next) {
-                Icon(Icons.Rounded.SkipNext, contentDescription = "Siguiente", tint = MaterialTheme.colorScheme.onBackground)
-            }
+            // Mismo ancho que la portada, para que el centro quede en medio de la tarjeta.
+            Spacer(Modifier.width(56.dp))
         }
         val progress = if (vm.duration > 0) (vm.position.toFloat() / vm.duration).coerceIn(0f, 1f) else 0f
         Box(Modifier.fillMaxWidth().height(2.dp)) {
