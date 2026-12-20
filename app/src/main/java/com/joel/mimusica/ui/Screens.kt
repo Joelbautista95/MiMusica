@@ -86,8 +86,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -1099,11 +1097,11 @@ private fun NowPlaying(
         Spacer(Modifier.height(8.dp))
         var dragging by remember { mutableStateOf<Float?>(null) }
         val dur = vm.duration.coerceAtLeast(1L)
-        Slider(
-            value = dragging ?: (vm.position.toFloat() / dur).coerceIn(0f, 1f),
-            onValueChange = { dragging = it },
-            onValueChangeFinished = { dragging?.let { vm.seekTo((it * dur).toLong()) }; dragging = null },
-            colors = SliderDefaults.colors(thumbColor = c.primary, activeTrackColor = c.primary, inactiveTrackColor = c.outlineVariant),
+        SeekBar(
+            progress = dragging ?: (vm.position.toFloat() / dur).coerceIn(0f, 1f),
+            active = c.primary, track = c.onSurfaceVariant.copy(alpha = 0.25f),
+            onSeek = { dragging = it },
+            onSeekEnd = { dragging?.let { vm.seekTo((it * dur).toLong()) }; dragging = null },
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(formatTime(dragging?.let { (it * dur).toLong() } ?: vm.position), fontSize = 13.sp, color = c.onSurfaceVariant)

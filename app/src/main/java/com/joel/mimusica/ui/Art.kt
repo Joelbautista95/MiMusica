@@ -8,12 +8,18 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +37,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.semantics.contentDescription
@@ -185,3 +192,54 @@ fun NavGlyph(kind: NavIcon, color: Color, background: Color, bold: Boolean) {
     }
     Image(rememberVectorPainter(vector), contentDescription = null, modifier = Modifier.size(24.dp))
 }
+
+/** Barra de avance delgada: línea roja, bolita que crece al arrastrar. Toca o arrastra para adelantar. */
+@Composable
+fun SeekBar(
+    progress: Float,
+    active: Color,
+    track: Color,
+    onSeekStart: () -> Unit = {},
+    onSeek: (Float) -> Unit,
+    onSeekEnd: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var dragging by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val knob by androidx.compose.animation.core.animateDpAsState(if (dragging) 11.dp else 7.dp, label = "knob")
+    val line by androidx.compose.animation.core.animateDpAsState(if (dragging) 6.dp else 4.dp, label = "line")
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .height(32.dp)
+            .semantics { contentDescription = "Avance de la canción" }
+            .pointerInput(Unit) {
+                // Un solo gesto: tocar o arrastrar mueve la bolita; al soltar se adelanta la canción.
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    dragging = true
+                    onSeekStart()
+                    onSeek((down.position.x / size.width).coerceIn(0f, 1f))
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        onSeek((change.position.x / size.width).coerceIn(0f, 1f))
+                        change.consume()
+                    }
+                    dragging = false
+                    onSeekEnd()
+                }
+            },
+    ) {
+        val r = knob.toPx()
+        val y = size.height / 2f
+        val start = r
+        val end = size.width - r
+        val x = start + (end - start) * progress.coerceIn(0f, 1f)
+        val w = line.toPx()
+        drawLine(track, Offset(start, y), Offset(end, y), strokeWidth = w, cap = StrokeCap.Round)
+        drawLine(active, Offset(start, y), Offset(x, y), strokeWidth = w, cap = StrokeCap.Round)
+        drawCircle(active, r, Offset(x, y))
+    }
+}
+
