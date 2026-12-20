@@ -28,6 +28,15 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true) // pausa al desconectar audífonos
             .build()
 
+        // Ecualizador: se conecta al sonido del reproductor.
+        val savedPreset = Store(this).eqPreset
+        AudioFx.attach(player.audioSessionId, savedPreset)
+        player.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                AudioFx.attach(audioSessionId, Store(this@PlaybackService).eqPreset)
+            }
+        })
+
         val openApp = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -47,6 +56,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        AudioFx.release()
         session?.run {
             player.release()
             release()

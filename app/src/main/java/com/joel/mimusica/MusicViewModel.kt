@@ -66,6 +66,26 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     var pendingDelete by mutableStateOf<IntentSender?>(null)
         private set
 
+    // ---------- Perfil, tema, historial ----------
+    var profileName by mutableStateOf(store.profileName)
+        private set
+    var profilePhoto by mutableStateOf(store.profilePhoto)
+        private set
+    var theme by mutableStateOf(store.theme)
+        private set
+    var history by mutableStateOf(store.history())
+        private set
+    var eqPreset by mutableIntStateOf(store.eqPreset)
+        private set
+
+    // ---------- Temporizador para dormir ----------
+    /** Milisegundos que faltan; 0 = apagado. */
+    var sleepLeft by mutableLongStateOf(0L)
+        private set
+    var sleepAtEnd by mutableStateOf(false)
+        private set
+    private var sleepJob: kotlinx.coroutines.Job? = null
+
     /** Aviso corto para mostrar en pantalla. */
     var message by mutableStateOf<String?>(null)
 
@@ -75,6 +95,17 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = sync()
+
+        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+            val id = mediaItem?.mediaId?.toLongOrNull() ?: return
+            history = (listOf(id) + history.filter { it != id }).take(60)
+            store.saveHistory(history)
+            if (sleepAtEnd && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                controller?.pause()
+                sleepAtEnd = false
+                message = "Temporizador: la música se detuvo"
+            }
+        }
     }
 
     init {
@@ -353,6 +384,180 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         val c = controller ?: return
         for (i in c.mediaItemCount - 1 downTo 0) {
             if (c.getMediaItemAt(i).mediaId == id.toString()) c.removeMediaItem(i)
+        }
+    }
+
+    // ---------- Temporizador ----------
+
+    fun startSleep(minutes: Int) {
+        cancelSleep()
+        sleepLeft = minutes * 60_000L
+        sleepJob = viewModelScope.launch {
+            while (sleepLeft > 0) {
+                delay(1000)
+                sleepLeft = (sleepLeft - 1000).coerceAtLeast(0)
+            }
+            // Baja el volumen poco a poco y pausa.
+            controller?.let { c ->
+                for (i in 10 downTo 0) {
+                    c.volume = i / 10f
+                    delay(400)
+                }
+                c.pause()
+                c.volume = 1f
+            }
+            message = "Temporizador: la música se detuvo"
+        }
+        message = "La música se detendrá en $minutes minutos"
+    }
+
+    fun sleepAtEndOfSong() {
+        cancelSleep()
+        sleepAtEnd = true
+        message = "La música se detendrá al terminar esta canción"
+    }
+
+    fun cancelSleep() {
+        sleepJob?.cancel()
+        sleepJob = null
+        sleepLeft = 0L
+        sleepAtEnd = false
+        controller?.volume = 1f
+    }
+
+    // ---------- Ecualizador ----------
+
+    fun eqNames(): List<String> = AudioFx.presetNames.ifEmpty {
+        listOf("Normal", "Clásica", "Baile", "Plano", "Folk", "Metal", "Hip hop", "Jazz", "Pop", "Rock")
+    }
+
+    fun setEq(index: Int) {
+        eqPreset = index
+        store.eqPreset = index
+        AudioFx.setPreset(index)
+    }
+
+    // ---------- Perfil y tema ----------
+
+    fun setName(name: String) {
+        val n = name.trim().take(30)
+        if (n.isEmpty()) return
+        profileName = n
+        store.profileName = n
+    }
+
+    fun setPhoto(uri: Uri) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val path = withContext(Dispatchers.IO) {
+                try {
+                    ctx.filesDir.listFiles()?.filter { it.name.startsWith("perfil_") }?.forEach { it.delete() }
+                    val f = java.io.File(ctx.filesDir, "perfil_${System.currentTimeMillis()}.jpg")
+                    ctx.contentResolver.openInputStream(uri)?.use { input -> f.outputStream().use { input.copyTo(it) } }
+                    Uri.fromFile(f).toString()
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (path != null) {
+                profilePhoto = path
+                store.profilePhoto = path
+            } else message = "No se pudo usar esa foto"
+        }
+    }
+
+    fun removePhoto() {
+        profilePhoto = null
+        store.profilePhoto = null
+    }
+
+    fun changeTheme(t: String) {
+        theme = t
+        store.theme = t
+    }
+
+    // ---------- Letras ----------
+
+    fun lyricsFor(id: Long): String? = store.lyrics(id)
+
+    fun saveLyrics(id: Long, text: String) {
+        store.saveLyrics(id, text)
+        message = if (text.isBlank()) "Letra borrada" else "Letra guardada"
+    }
+
+    // ---------- Respaldo ----------
+
+    private fun songKey(s: Song) = "${s.title.lowercase()}|${s.artist.lowercase()}"
+
+    fun exportBackup(uri: Uri) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    val ref = { s: Song -> org.json.JSONObject().put("t", s.title).put("a", s.artist) }
+                    val root = org.json.JSONObject()
+                    root.put("app", "Disco").put("v", 1)
+                    root.put("likes", org.json.JSONArray(likes.mapNotNull { byId[it] }.map(ref)))
+                    root.put("playlists", org.json.JSONArray(playlists.map { p ->
+                        org.json.JSONObject().put("name", p.name)
+                            .put("songs", org.json.JSONArray(p.ids.mapNotNull { byId[it] }.map(ref)))
+                    }))
+                    root.put("lyrics", org.json.JSONArray(songs.mapNotNull { s ->
+                        store.lyrics(s.id)?.let { ref(s).put("text", it) }
+                    }))
+                    ctx.contentResolver.openOutputStream(uri)?.use { it.write(root.toString(2).toByteArray()) }
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            message = if (ok) "Respaldo guardado" else "No se pudo guardar el respaldo"
+        }
+    }
+
+    fun importBackup(uri: Uri) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    val text = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } ?: return@withContext null
+                    val root = org.json.JSONObject(text)
+                    val index = songs.associateBy { songKey(it) }
+                    fun find(o: org.json.JSONObject) = index["${o.optString("t").lowercase()}|${o.optString("a").lowercase()}"]
+                    val newLikes = HashSet(likes)
+                    root.optJSONArray("likes")?.let { a -> for (i in 0 until a.length()) find(a.getJSONObject(i))?.let { newLikes += it.id } }
+                    val newLists = playlists.toMutableList()
+                    root.optJSONArray("playlists")?.let { a ->
+                        for (i in 0 until a.length()) {
+                            val o = a.getJSONObject(i)
+                            val arr = o.optJSONArray("songs") ?: org.json.JSONArray()
+                            val ids = (0 until arr.length()).mapNotNull { find(arr.getJSONObject(it))?.id }
+                            val name = o.optString("name", "Playlist")
+                            val existing = newLists.indexOfFirst { it.name == name }
+                            if (existing >= 0) newLists[existing] = newLists[existing].copy(ids = (newLists[existing].ids + ids).distinct())
+                            else newLists += Playlist(System.currentTimeMillis().toString(36) + i, name, ids)
+                        }
+                    }
+                    root.optJSONArray("lyrics")?.let { a ->
+                        for (i in 0 until a.length()) {
+                            val o = a.getJSONObject(i)
+                            find(o)?.let { store.saveLyrics(it.id, o.optString("text")) }
+                        }
+                    }
+                    newLikes to newLists
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (result == null) {
+                message = "Ese archivo no es un respaldo de Disco"
+            } else {
+                likes = result.first
+                store.saveLikes(likes)
+                playlists = result.second
+                store.savePlaylists(playlists)
+                message = "Respaldo recuperado"
+            }
         }
     }
 

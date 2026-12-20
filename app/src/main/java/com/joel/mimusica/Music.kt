@@ -26,6 +26,10 @@ data class Song(
     val artFile: Uri? = null,
     /** true si la agregaste tú con el botón + (y no la encontró Android solo). */
     val imported: Boolean = false,
+    /** Cuándo llegó al teléfono (milisegundos). */
+    val dateAdded: Long = 0L,
+    /** Carpeta donde está guardada, por ejemplo "Music/Rock". */
+    val folder: String = "Agregadas con +",
 ) {
     val artUri: Uri
         get() = artFile ?: ContentUris.withAppendedId(ALBUM_ART, albumId)
@@ -61,6 +65,8 @@ object MusicRepository {
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.DATE_ADDED,
+            if (android.os.Build.VERSION.SDK_INT >= 29) MediaStore.Audio.Media.RELATIVE_PATH else MediaStore.Audio.Media.DATA,
         )
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 20000"
         val out = ArrayList<Song>()
@@ -71,6 +77,10 @@ object MusicRepository {
             val albumCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
             val albumIdCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
             val durCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+            val dateCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+            val pathCol = c.getColumnIndexOrThrow(
+                if (android.os.Build.VERSION.SDK_INT >= 29) MediaStore.Audio.Media.RELATIVE_PATH else MediaStore.Audio.Media.DATA
+            )
             while (c.moveToNext()) {
                 val id = c.getLong(idCol)
                 val artist = c.getString(artistCol)
@@ -82,11 +92,24 @@ object MusicRepository {
                     albumId = c.getLong(albumIdCol),
                     duration = c.getLong(durCol),
                     uri = ContentUris.withAppendedId(collection, id),
+                    dateAdded = c.getLong(dateCol) * 1000L,
+                    folder = folderName(c.getString(pathCol)),
                 )
             }
         }
         return out.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
     }
+}
+
+/** Convierte una ruta como "Music/Rock/" o "/storage/emulated/0/Music/Rock/x.mp3" en "Music/Rock". */
+private fun folderName(path: String?): String {
+    if (path.isNullOrBlank()) return "Otra carpeta"
+    var p = path.trim().trimEnd('/')
+    if (p.startsWith("/")) {
+        p = p.substringBeforeLast('/', p) // quita el nombre del archivo
+        p = p.replace(Regex("^/storage/(emulated/\\d+|[^/]+)/"), "")
+    }
+    return p.ifBlank { "Otra carpeta" }
 }
 
 /** Guarda favoritos y playlists en el teléfono. */
@@ -103,6 +126,39 @@ class Store(context: Context) {
     fun saveHidden(ids: Set<Long>) {
         prefs.edit().putStringSet("hidden", ids.map { it.toString() }.toSet()).apply()
     }
+
+    // ---------- Historial ----------
+    fun history(): List<Long> =
+        (prefs.getString("history", "") ?: "").split(',').mapNotNull { it.toLongOrNull() }
+
+    fun saveHistory(ids: List<Long>) {
+        prefs.edit().putString("history", ids.take(60).joinToString(",")).apply()
+    }
+
+    // ---------- Letras ----------
+    fun lyrics(songId: Long): String? = prefs.getString("lyr_$songId", null)
+
+    fun saveLyrics(songId: Long, text: String?) {
+        prefs.edit().apply { if (text.isNullOrBlank()) remove("lyr_$songId") else putString("lyr_$songId", text) }.apply()
+    }
+
+    // ---------- Perfil y apariencia ----------
+    var profileName: String
+        get() = prefs.getString("profile_name", "Joel") ?: "Joel"
+        set(v) { prefs.edit().putString("profile_name", v).apply() }
+
+    var profilePhoto: String?
+        get() = prefs.getString("profile_photo", null)
+        set(v) { prefs.edit().putString("profile_photo", v).apply() }
+
+    /** "auto", "light" o "dark". */
+    var theme: String
+        get() = prefs.getString("theme", "auto") ?: "auto"
+        set(v) { prefs.edit().putString("theme", v).apply() }
+
+    var eqPreset: Int
+        get() = prefs.getInt("eq_preset", -1)
+        set(v) { prefs.edit().putInt("eq_preset", v).apply() }
 
     fun saveLikes(likes: Set<Long>) {
         prefs.edit().putStringSet("likes", likes.map { it.toString() }.toSet()).apply()
@@ -134,6 +190,7 @@ class Store(context: Context) {
                 uri = Uri.parse(o.getString("uri")),
                 artFile = o.optString("art").takeIf { it.isNotEmpty() }?.let { Uri.parse(it) },
                 imported = true,
+                dateAdded = o.optLong("added", 0L),
             )
         }
     } catch (e: Exception) {
@@ -148,6 +205,7 @@ class Store(context: Context) {
                     .put("id", s.id).put("title", s.title).put("artist", s.artist).put("album", s.album)
                     .put("albumId", s.albumId).put("duration", s.duration).put("uri", s.uri.toString())
                     .put("art", s.artFile?.toString() ?: "")
+                    .put("added", s.dateAdded)
             )
         }
         prefs.edit().putString("imported", arr.toString()).apply()
@@ -212,6 +270,7 @@ object Importer {
                 uri = uri,
                 artFile = art,
                 imported = true,
+                dateAdded = System.currentTimeMillis(),
             )
         } catch (e: Exception) {
             null
@@ -234,6 +293,33 @@ object Importer {
         walk(root, 0)
         return out
     }
+}
+
+/** Una línea de letra; timeMs = -1 si la letra no trae tiempos. */
+data class LyricLine(val timeMs: Long, val text: String)
+
+/** Lee letra normal o en formato LRC ("[01:23.45] texto"). */
+fun parseLyrics(raw: String): List<LyricLine> {
+    val tag = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
+    val out = ArrayList<LyricLine>()
+    var synced = false
+    raw.lines().forEach { line ->
+        val tags = tag.findAll(line).toList()
+        val text = line.replace(tag, "").trim()
+        if (tags.isNotEmpty()) {
+            synced = true
+            tags.forEach { m ->
+                val min = m.groupValues[1].toLong()
+                val sec = m.groupValues[2].toLong()
+                val frac = m.groupValues[3]
+                val ms = if (frac.isEmpty()) 0L else frac.padEnd(3, '0').take(3).toLong()
+                out += LyricLine(min * 60_000 + sec * 1000 + ms, text)
+            }
+        } else if (line.isNotBlank() && !line.trim().matches(Regex("""\[[a-zA-Z]+:.*]"""))) {
+            out += LyricLine(-1, line.trim())
+        }
+    }
+    return if (synced) out.filter { it.timeMs >= 0 }.sortedBy { it.timeMs } else out
 }
 
 fun formatTime(ms: Long): String {

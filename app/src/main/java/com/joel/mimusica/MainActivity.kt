@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,12 +24,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.joel.mimusica.ui.App
 import com.joel.mimusica.ui.MiMusicaTheme
+import com.joel.mimusica.ui.isDark
 import com.joel.mimusica.ui.PermissionScreen
 
 class MainActivity : ComponentActivity() {
@@ -36,10 +40,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MiMusicaTheme {
+            val vm: MusicViewModel = viewModel()
+            val dark = isDark(vm.theme)
+            val view = LocalView.current
+            SideEffect {
+                // Íconos de la barra de estado claros u oscuros según el tema.
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            MiMusicaTheme(vm.theme) {
                 // Surface da el color de texto e íconos correcto en modo claro y oscuro.
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    val vm: MusicViewModel = viewModel()
                     PermissionGate(vm)
                 }
             }
