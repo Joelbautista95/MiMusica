@@ -5,5 +5,6 @@ contextBridge.exposeInMainWorld('disco', {
   checkUpdate: () => ipcRenderer.invoke('update-check'),
   installUpdate: () => ipcRenderer.invoke('update-install'),
   onUpdate: fn => { ipcRenderer.on('update', (_, s) => fn(s)) },
+  lyrics: q => ipcRenderer.invoke('lyrics', q),
   image: u => ipcRenderer.invoke('image', u),
 })

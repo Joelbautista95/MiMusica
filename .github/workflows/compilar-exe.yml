@@ -40,7 +40,7 @@ jobs:
             printf 'provider: generic\nurl: http://127.0.0.1:8099\nupdaterCacheDirName: disco-updater\n' > "$(dirname "$EXE")/resources/app-update.yml"
             node prueba/actualizar.js "$(cygpath -w "$EXE")" dist2
           } 2>&1 | tee salida.txt
-          tail -9 salida.txt | while read -r l; do echo "::notice::$l"; done
+          grep -v "^ \|^$" salida.txt | cut -c1-200 | tail -9 | while read -r l; do echo "::notice::$l"; done
           grep -q "Guarda la musica" salida.txt && grep -q "Actualizacion correcta" salida.txt
 
       - id: v

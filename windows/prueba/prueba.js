@@ -24,6 +24,12 @@ const start = async () => {
     await w.waitForSelector('#nr [data-i]'); await w.waitForTimeout(500); await w.click('#nr [data-i="0"]'); await w.waitForSelector('#eT'); await w.click('#ef .big'); await w.waitForTimeout(500)
     console.log('Datos de internet:', await w.innerText('#pbT'), '/', await w.innerText('#pbA'))
   } catch (e) { console.log('Busqueda FALLO:', e.message.split('\n')[0]) }
+  try {
+    const y = await w.evaluate(async () => { const a = await window.disco.lyrics('Yellow Coldplay'); return [a.length, a.filter(x => x.syncedLyrics).length] })
+    console.log('Letras encontradas y con tiempos:', JSON.stringify(y))
+    await w.click('#pbY'); await w.waitForTimeout(500); await w.click('#lyE [data-a=lyfind]'); await w.waitForSelector('#nr [data-i]'); await w.click('#nr [data-i="0"]'); await w.waitForTimeout(500)
+    console.log('Letra puesta, renglones:', await w.locator('#ly > *').count())
+  } catch (e) { console.log('Letras FALLO:', e.message.split('\n')[0]) }
   const name = await w.innerText('#pbT')
   await app.close(); [app, w] = await start()
   assert.equal(await w.innerText('#pbT'), name); console.log('Guarda la musica al cerrar: si')

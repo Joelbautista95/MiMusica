@@ -20,8 +20,8 @@ function open() {
   win.loadFile(path.join(__dirname, 'index.html'))
 }
 
-async function get(url) {
-  const r = await net.fetch(url, { signal: AbortSignal.timeout(12000) })
+async function get(url, headers) {
+  const r = await net.fetch(url, { headers, signal: AbortSignal.timeout(12000) })
   if (!r.ok) throw new Error('HTTP ' + r.status)
   return r
 }
@@ -30,6 +30,12 @@ ipcMain.handle('search', async (_, q) => {
   const u = new URL('https://itunes.apple.com/search')
   u.search = new URLSearchParams({ term: String(q).slice(0, 150), media: 'music', entity: 'song', limit: '15', country: 'MX' })
   return (await (await get(u.href)).json()).results
+})
+// Letras de LRCLIB, un catálogo abierto y gratuito.
+ipcMain.handle('lyrics', async (_, q) => {
+  const u = new URL('https://lrclib.net/api/search')
+  u.search = new URLSearchParams({ q: String(q).slice(0, 150) })
+  return (await get(u.href, { 'User-Agent': 'Disco/' + app.getVersion() + ' (https://github.com/Joelbautista95/MiMusica)' })).json()
 })
 ipcMain.handle('image', async (_, url) => {
   const u = new URL(String(url))
