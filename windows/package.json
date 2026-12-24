@@ -1,0 +1,40 @@
+{
+  "name": "disco",
+  "productName": "Disco",
+  "version": "1.8.0",
+  "private": true,
+  "description": "Disco: tu música, sin suscripción",
+  "author": "Joel Bautista",
+  "main": "app/main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win nsis --x64 --publish never"
+  },
+  "build": {
+    "appId": "com.joel.disco",
+    "productName": "Disco",
+    "files": [
+      "app/**"
+    ],
+    "electronLanguages": [
+      "es",
+      "es-419",
+      "en-US"
+    ],
+    "win": {
+      "icon": "icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Disco-Instalador.exe",
+      "shortcutName": "Disco"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1"
+  }
+}

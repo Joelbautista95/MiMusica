@@ -1,0 +1,45 @@
+name: Compilar programa de Windows
+
+on:
+  push:
+    branches: [main]
+    paths: ['windows/**', '.github/workflows/compilar-exe.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Instalar y probar
+        run: |
+          ./dist/Disco-Instalador.exe //S
+          EXE="$(cygpath "$LOCALAPPDATA")/Programs/disco/Disco.exe"
+          for i in $(seq 1 60); do [ -f "$EXE" ] && break; sleep 2; done
+          sleep 5; ls -la "$EXE"; taskkill //F //IM Disco.exe || true
+          node prueba/prueba.js "$(cygpath -w "$EXE")" 2>&1 | tee salida.txt
+          while read -r l; do echo "::notice::$l"; done < salida.txt
+          test "${PIPESTATUS[0]}" = 0 && grep -q "Guarda la musica" salida.txt
+
+      - name: Publicar instalador
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows-v1.8.0
+          name: Disco 1.8 para Windows
+          make_latest: 'false'
+          files: windows/dist/Disco-Instalador.exe

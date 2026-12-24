@@ -3,6 +3,7 @@ name: Compilar APK
 on:
   push:
     branches: [main]
+    paths-ignore: ['windows/**', '.github/**']
   workflow_dispatch:
 
 permissions:
