@@ -12,7 +12,11 @@ const start = async () => {
   assert(t > 1, 'no avanza: ' + t); console.log('Reproduce:', t.toFixed(1), 's')
   assert.equal(await w.innerText('#pbT'), 'Cancion de prueba')
   assert(await w.evaluate(() => document.getElementById('np').classList.contains('tint')), 'sin colores de portada')
+  await w.click('.pbS [data-a=big]'); await w.waitForTimeout(1200)
+  const waves = await w.evaluate(() => { const c = document.getElementById('viz'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let m = 0; for (let i = 3; i < d.length; i += 4) m = Math.max(m, d[i]); return m })
+  assert(waves > 120, 'el sonido no pasa por el ecualizador: ' + waves); console.log('Ondas y ecualizador: si', waves)
   await w.screenshot({ path: 'captura.png' })
+  await w.click('.pbS [data-a=big]'); await w.waitForTimeout(400)
   try {
     const r = await w.evaluate(async () => { const a = await window.disco.search('la bikina luis miguel'); const x = a[0]; const i = await window.disco.image(x.artworkUrl100.replace('100x100', '800x800')); return [a.length, x.trackName, x.artistName, x.collectionName, x.trackTimeMillis, i.byteLength] })
     console.log('Busqueda:', JSON.stringify(r))
