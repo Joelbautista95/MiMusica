@@ -276,16 +276,36 @@ let audioURL=null,heard=0,counted=false,lastT=0,dirty=false,booted=false;
 const keep=()=>{if(booted)tx('meta','readwrite',o=>{if(dirty){o.put(S.st,'stats');dirty=false}o.put({q:S.queue,i:S.qi,b:S.base,f:S.from,t:au.currentTime||0},'pos')})};
 setInterval(()=>{if(!au.paused)keep()},5000);addEventListener('pagehide',keep);document.addEventListener('visibilitychange',()=>document.hidden&&keep());
 const count=()=>{const s=cur(),d=au.currentTime-lastT;lastT=au.currentTime;if(!s||au.paused||d<=0||d>2)return;const m=S.st[mon()]||={},x=m[s.id]||=[0,0];x[1]+=d;heard+=d;dirty=true;if(!counted&&heard>=Math.min(30,(au.duration||60)/2)){counted=true;x[0]++}};
-function start(a,i,from,sh){if(!a.length)return;S.base=a.map(s=>s.id);S.from=from;if(sh!==undefined)S.shuffle=sh;
+function start(a,i,from,sh){auto=false;if(!a.length)return;S.base=a.map(s=>s.id);S.from=from;if(sh!==undefined)S.shuffle=sh;
   if(S.shuffle){const f=i==null?Math.floor(Math.random()*a.length):i,id=S.base[f];S.queue=[id,...mix(S.base.filter(x=>x!==id))];S.qi=0}else{S.queue=[...S.base];S.qi=i||0}save();load(true)}
-function load(play){const s=cur();if(!s)return;const old=audioURL;audioURL=URL.createObjectURL(s.blob);au.src=audioURL;if(old)URL.revokeObjectURL(old);
+let want=false,auto=false,fails=0;
+/* Revisa por qué no abre un archivo: lo repara si se puede o explica el motivo. */
+async function why(s){const B=s.blob,by=async(a,b)=>new Uint8Array(await B.slice(a,b).arrayBuffer());
+  const bad='Al archivo le falta el audio o está dañado. Suele pasar cuando la descarga o la copia se cortó. Vuelve a copiarlo o descárgalo de nuevo.';
+  try{let p=0,h=await by(0,10);while(h[0]===73&&h[1]===68&&h[2]===51){p+=10+((h[6]&127)<<21|(h[7]&127)<<14|(h[8]&127)<<7|(h[9]&127));h=await by(p,p+10)}
+    const w=await by(p,p+262144),z=String.fromCharCode(...w.subarray(4,8))==='ftyp'?0:w.findIndex(x=>x);if(z<0)return{m:bad};p+=z;const b=w.subarray(z,z+16),t=String.fromCharCode(...b);
+    const k=t.slice(4,8)==='ftyp'?'audio/mp4':t.startsWith('OggS')?'audio/ogg':t.startsWith('fLaC')?'audio/flac':t.startsWith('RIFF')?'audio/wav':b[0]===26&&b[1]===69?'audio/webm':b[0]===255&&(b[1]&224)===224?'audio/mpeg':'';
+    if(p&&k&&!s.fixed&&(z||k!=='audio/mpeg'))return{fix:B.slice(p,B.size,k)};
+    if(b[0]===48&&b[1]===38)return{m:'Es un archivo WMA, un formato de Windows que Disco no puede tocar. Conviértelo a MP3 y agrégalo de nuevo.'};
+    if(t.startsWith('#!AMR'))return{m:'Es una grabación en formato AMR, que Disco no puede tocar. Conviértela a MP3 y agrégala de nuevo.'};
+    if(/^\s*<(!doc|html)/i.test(t))return{m:'No es una canción: la descarga guardó una página web con nombre de música. Descárgala de nuevo.'};
+    if(k==='audio/mp4'){const x=new TextDecoder('latin1').decode(await by(p,Math.min(B.size,p+8e7)));if(!x.includes('moov'))return{m:bad};if(/enca|drms|sinf/.test(x.slice(x.indexOf('moov'),x.indexOf('moov')+2e6)))return{m:'El archivo está protegido por la tienda o la app de donde viene, y solo se puede escuchar ahí.'};
+      const c=/stsd[\s\S]{12}(alac|ac-3|ec-3)/.exec(x);if(c)return{m:`El audio viene en formato ${c[1]==='alac'?'ALAC (sin pérdida de Apple)':'Dolby'}, que Disco no puede tocar. Conviértelo a MP3 o FLAC y agrégalo de nuevo.`}}
+    return{m:k?bad:'Disco no reconoce el formato de este archivo. Conviértelo a MP3 y agrégalo de nuevo.'}
+  }catch(e){return{m:'Disco ya no puede leer este archivo. Quítalo de la biblioteca y agrégalo otra vez.'}}}
+async function failed(){const s=cur();if(!s||!want)return;const was=auto,q=await why(s);if(cur()!==s)return;
+  if(q.fix){s.blob=q.fix;s.fixed=true;await putSong(s);if(cur()===s)load(true);return}
+  if(was&&++fails<Math.min(S.queue.length,8)){toast(`“${s.title}” no se pudo abrir. Pasé a la siguiente`,4000);return next(true)}
+  fails=0;const[n,z]=(s.key||'').split('|');ask(`No se puede reproducir “${esc(s.title)}”`,`${q.m}<br><br>Archivo: ${esc(n)}${z?` · ${(z/1048576).toFixed(1)} MB`:''}`,'Quitar de la biblioteca',()=>del([s.id]))}
+function load(play){const s=cur();if(!s)return;want=play;const old=audioURL;audioURL=URL.createObjectURL(s.blob);au.src=audioURL;if(old)URL.revokeObjectURL(old);
   if(play){au.play().catch(()=>{});S.history=[s.id,...S.history.filter(x=>x!==s.id)].slice(0,60);save()}
   heard=0;counted=false;lastT=0;keep();ui();if('mediaSession'in navigator)try{navigator.mediaSession.metadata=new MediaMetadata({title:s.title,artist:s.artist,album:s.album,artwork:s.cover?[{src:url(s.cover)}]:[]})}catch(e){}}
-function next(auto){if(!S.queue.length)return;if(auto&&sl.end){stopSleep();return toast('La música se detuvo')}
+function next(a){auto=!!a;nextIn(a);auto=!!a}
+function nextIn(auto){if(!S.queue.length)return;if(auto&&sl.end){stopSleep();return toast('La música se detuvo')}
   if(auto&&S.repeat==='one'){au.currentTime=0;return au.play()}
   if(S.qi<S.queue.length-1)S.qi++;else if(S.repeat==='all'||!auto)S.qi=0;else return ui();load(true)}
 function prev(){if(au.currentTime>3||S.qi<1){au.currentTime=0;return}S.qi--;load(true)}
-function toggle(){if(!cur()){if(S.songs.length)start(S.songs,null,'Toda tu música',true);else toast('Agrega música para empezar');return}if(au.paused){ac?.resume();au.play().catch(()=>{});if(S.history[0]!==cur().id){S.history=[cur().id,...S.history.filter(x=>x!==cur().id)].slice(0,60);save()}}else au.pause()}
+function toggle(){if(!cur()){if(S.songs.length)start(S.songs,null,'Toda tu música',true);else toast('Agrega música para empezar');return}if(au.paused){if(au.error){want=true;auto=false;return failed()}want=true;ac?.resume();au.play().catch(()=>{});if(S.history[0]!==cur().id){S.history=[cur().id,...S.history.filter(x=>x!==cur().id)].slice(0,60);save()}}else au.pause()}
 function shuffle(){S.shuffle=!S.shuffle;const c=S.queue[S.qi];if(c){if(S.shuffle){S.queue=[c,...mix(S.queue.filter(x=>x!==c))];S.qi=0}else{S.queue=S.base.filter(x=>S.by.has(x));S.qi=Math.max(0,S.queue.indexOf(c))}}save();ui()}
 function ui(){
   const s=cur(),on=!!s&&!au.paused;document.body.classList.toggle('sonando',on);$('strip').hidden=!s;
@@ -428,7 +448,7 @@ let drag=false;const bar=(p,d)=>{for(const[k,t]of[['seek','t1'],['pbK','p1']]){$
 const tick=()=>{count();const d=au.duration||cur()?.dur||0,p=d?au.currentTime/d:0;$('stP').style.width=p*100+'%';$('t2').textContent=$('p2').textContent=fmt(d);if(!drag)bar(p,d);lyTick()};
 ['timeupdate','loadedmetadata','emptied'].forEach(x=>au.addEventListener(x,tick));
 for(const k of['seek','pbK']){$(k).oninput=()=>{drag=true;bar($(k).value/1000,au.duration||0)};$(k).onchange=()=>{if(au.duration)au.currentTime=$(k).value/1000*au.duration;drag=false}}
-au.onplay=()=>{if(S.eq)setEq();ui()};au.onpause=()=>{keep();ui()};au.onended=()=>next(true);au.onerror=()=>{if(cur()&&au.getAttribute('src'))toast('Este navegador no puede tocar ese archivo',4000)};
+au.onplay=()=>{if(S.eq)setEq();ui()};au.onpause=()=>{keep();ui()};au.onended=()=>next(true);au.onerror=()=>{if(cur()&&au.getAttribute('src'))failed()};au.addEventListener('playing',()=>{fails=0});
 if('mediaSession'in navigator)for(const[k,fn]of[['play',toggle],['pause',toggle],['nexttrack',()=>next(false)],['previoustrack',prev],['seekto',d=>{au.currentTime=d.seekTime}]])try{navigator.mediaSession.setActionHandler(k,fn)}catch(e){}
 
 /* ---------- inicio ---------- */
