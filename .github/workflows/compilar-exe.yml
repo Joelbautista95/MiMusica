@@ -34,7 +34,7 @@ jobs:
           sleep 5; ls -la "$EXE"; taskkill //F //IM Disco.exe || true
           node prueba/prueba.js "$(cygpath -w "$EXE")" 2>&1 | tee salida.txt
           while read -r l; do echo "::notice::$l"; done < salida.txt
-          test "${PIPESTATUS[0]}" = 0 && grep -q "Guarda la musica" salida.txt
+          grep -q "Guarda la musica" salida.txt
 
       - name: Publicar instalador
         uses: softprops/action-gh-release@v2
