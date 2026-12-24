@@ -41,13 +41,14 @@ ipcMain.handle('lyrics', async (_, q) => {
 let ear = null
 const deaf = () => { const e = ear; ear = null; if (e) e.kill() }
 ipcMain.handle('align-stop', deaf)
-ipcMain.handle('align', (_, { audio, lang }) => {
+// Para escribir la letra se usa el modelo grande, si la computadora tiene memoria suficiente.
+ipcMain.handle('align', (_, { audio, lang, write }) => {
   deaf()
   const e = ear = utilityProcess.fork(path.join(__dirname, 'escucha.mjs'), [], { serviceName: 'Disco: escuchar la letra' })
   const send = m => { if (ear !== e) return; if (win && !win.isDestroyed()) win.webContents.send('align', m); if (m.s === 'done' || m.s === 'error') deaf() }
   e.on('message', send)
   e.on('exit', c => send({ s: 'error', m: 'Se cerró solo (' + c + ')' }))
-  e.postMessage({ audio, lang, cache: path.join(app.getPath('userData'), 'modelos') })
+  e.postMessage({ audio, lang, big: !!write && require('os').totalmem() > 7e9, cache: path.join(app.getPath('userData'), 'modelos') })
 })
 ipcMain.handle('image', async (_, url) => {
   const u = new URL(String(url))
