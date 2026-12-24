@@ -37,11 +37,12 @@ jobs:
           set +e
           {
             node prueba/prueba.js "$(cygpath -w "$EXE")"
+            node prueba/sincronia.js "$(cygpath -w "$EXE")"
             printf 'provider: generic\nurl: http://127.0.0.1:8099\nupdaterCacheDirName: disco-updater\n' > "$(dirname "$EXE")/resources/app-update.yml"
             node prueba/actualizar.js "$(cygpath -w "$EXE")" dist2
           } 2>&1 | tee salida.txt
-          grep -v "^ \|^$" salida.txt | cut -c1-200 | tail -9 | while read -r l; do echo "::notice::$l"; done
-          grep -q "Guarda la musica" salida.txt && grep -q "Actualizacion correcta" salida.txt
+          grep -v "^ \|^$" salida.txt | cut -c1-200 | tail -10 | while read -r l; do echo "::notice::$l"; done
+          grep -q "Guarda la musica" salida.txt && grep -q "Sincronizar sola correcta" salida.txt && grep -q "Actualizacion correcta" salida.txt
 
       - id: v
         run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"

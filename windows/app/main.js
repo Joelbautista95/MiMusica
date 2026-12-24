@@ -1,5 +1,5 @@
 // Disco para Windows: abre el reproductor en su propia ventana.
-const { app, BrowserWindow, ipcMain, Menu, net } = require('electron')
+const { app, BrowserWindow, ipcMain, Menu, net, utilityProcess } = require('electron')
 const path = require('path')
 const { autoUpdater } = require('electron-updater')
 
@@ -36,6 +36,18 @@ ipcMain.handle('lyrics', async (_, q) => {
   const u = new URL('https://lrclib.net/api/search')
   u.search = new URLSearchParams({ q: String(q).slice(0, 150) })
   return (await get(u.href, { 'User-Agent': 'Disco/' + app.getVersion() + ' (https://github.com/Joelbautista95/MiMusica)' })).json()
+})
+// Sincronizar la letra: un proceso aparte escucha la canción, para que la ventana no se trabe.
+let ear = null
+const deaf = () => { const e = ear; ear = null; if (e) e.kill() }
+ipcMain.handle('align-stop', deaf)
+ipcMain.handle('align', (_, { audio, lang }) => {
+  deaf()
+  const e = ear = utilityProcess.fork(path.join(__dirname, 'escucha.mjs'), [], { serviceName: 'Disco: escuchar la letra' })
+  const send = m => { if (ear !== e) return; if (win && !win.isDestroyed()) win.webContents.send('align', m); if (m.s === 'done' || m.s === 'error') deaf() }
+  e.on('message', send)
+  e.on('exit', c => send({ s: 'error', m: 'Se cerró solo (' + c + ')' }))
+  e.postMessage({ audio, lang, cache: path.join(app.getPath('userData'), 'modelos') })
 })
 ipcMain.handle('image', async (_, url) => {
   const u = new URL(String(url))

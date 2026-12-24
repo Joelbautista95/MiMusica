@@ -6,5 +6,8 @@ contextBridge.exposeInMainWorld('disco', {
   installUpdate: () => ipcRenderer.invoke('update-install'),
   onUpdate: fn => { ipcRenderer.on('update', (_, s) => fn(s)) },
   lyrics: q => ipcRenderer.invoke('lyrics', q),
+  align: (audio, lang) => ipcRenderer.invoke('align', { audio, lang }),
+  alignStop: () => ipcRenderer.invoke('align-stop'),
+  onAlign: fn => { ipcRenderer.on('align', (_, m) => fn(m)) },
   image: u => ipcRenderer.invoke('image', u),
 })
