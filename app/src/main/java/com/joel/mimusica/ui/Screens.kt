@@ -100,11 +100,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -115,6 +118,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import com.joel.mimusica.MusicViewModel
@@ -172,6 +176,23 @@ fun App(vm: MusicViewModel) {
     var profileOpen by remember { mutableStateOf(false) }
     var nameOpen by remember { mutableStateOf(false) }
     var lyricsEditFor by remember { mutableStateOf<Song?>(null) }
+    var editFor by remember { mutableStateOf<Song?>(null) }
+    var coverFor by remember { mutableStateOf<Song?>(null) }
+
+    // Colores del reproductor según la portada, e íconos de la barra de estado que se lean encima.
+    val tint = rememberCoverTint(vm.current?.artUri)
+    val darkTheme = isDark(vm.theme)
+    val playerOnTop = (nowPlayingOpen || lyricsOpen) && vm.current != null && editFor == null && coverFor == null
+    val darkBars = darkTheme || (playerOnTop && tint != null)
+    val view = LocalView.current
+    LaunchedEffect(darkBars) {
+        (view.context as? Activity)?.window?.let { w ->
+            WindowCompat.getInsetsController(w, view).apply {
+                isAppearanceLightStatusBars = !darkBars
+                isAppearanceLightNavigationBars = !darkBars
+            }
+        }
+    }
 
     var selected by remember { mutableStateOf(setOf<Long>()) }
     val selecting = selected.isNotEmpty()
@@ -275,21 +296,31 @@ fun App(vm: MusicViewModel) {
             visible = nowPlayingOpen && vm.current != null,
             enter = slideInVertically { it }, exit = slideOutVertically { it },
         ) {
-            NowPlaying(
-                vm,
+            PlayerTheme(tint) { backdrop -> NowPlaying(
+                vm, backdrop, hasCover = tint != null,
+                onFindCover = { coverFor = vm.current },
                 onClose = { nowPlayingOpen = false },
                 onMore = { menuSong = vm.current },
                 onLyrics = { lyricsOpen = true },
                 onAdd = { addSongs = listOfNotNull(vm.current) },
                 onSleep = { sleepOpen = true },
                 onQueue = { queueOpen = true },
-            )
+            ) }
         }
         AnimatedVisibility(
             visible = lyricsOpen && vm.current != null,
             enter = slideInVertically { it }, exit = slideOutVertically { it },
         ) {
-            LyricsScreen(vm, onClose = { lyricsOpen = false }, onEdit = { lyricsEditFor = vm.current })
+            PlayerTheme(tint) { backdrop -> LyricsScreen(vm, backdrop, onClose = { lyricsOpen = false }, onEdit = { lyricsEditFor = vm.current }) }
+        }
+        editFor?.let { s -> EditSongScreen(vm, s, onSearch = { coverFor = s }, onClose = { editFor = null }) }
+        coverFor?.let { s ->
+            SearchCoverScreen(
+                vm, s,
+                onManual = { coverFor = null; editFor = s },
+                onDone = { coverFor = null; editFor = null },
+                onClose = { coverFor = null },
+            )
         }
     }
 
@@ -307,6 +338,7 @@ fun App(vm: MusicViewModel) {
                     toast(if (liked) "Quitada de favoritos" else "Agregada a favoritos")
                 }
                 SheetItem("Agregar a playlist") { menuSong = null; addSongs = listOf(s) }
+                SheetItem("Editar datos y portada") { menuSong = null; editFor = vm.songById(s.id) ?: s }
                 SheetItem("Letra") { menuSong = null; lyricsEditFor = s }
                 val r = routes.lastOrNull()
                 if (r != null && r.type == "playlist" && !nowPlayingOpen) {
@@ -1059,14 +1091,14 @@ private fun SettingRow(icon: ImageVector, label: String, value: String? = null, 
 
 @Composable
 private fun NowPlaying(
-    vm: MusicViewModel, onClose: () -> Unit, onMore: () -> Unit, onLyrics: () -> Unit,
+    vm: MusicViewModel, backdrop: Brush, hasCover: Boolean, onFindCover: () -> Unit, onClose: () -> Unit, onMore: () -> Unit, onLyrics: () -> Unit,
     onAdd: () -> Unit, onSleep: () -> Unit, onQueue: () -> Unit,
 ) {
     val song = vm.current ?: return
     val c = MaterialTheme.colorScheme
     val ink = c.onBackground
     Column(
-        Modifier.fillMaxSize().background(c.background).statusBarsPadding().navigationBarsPadding()
+        Modifier.fillMaxSize().background(backdrop).pointerInput(Unit) {}.statusBarsPadding().navigationBarsPadding()
             .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1077,19 +1109,29 @@ private fun NowPlaying(
             }
             IconButton(onClick = onMore) { Icon(Icons.Rounded.MoreHoriz, "Más opciones", tint = ink) }
         }
-        Spacer(Modifier.height(18.dp))
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(22.dp)).background(c.surfaceVariant), contentAlignment = Alignment.Center) {
-            SpinningVinyl(Modifier.fillMaxSize(0.8f), vm.isPlaying, c.primary)
-            AsyncImage(model = song.artUri, contentDescription = "Portada de ${song.album}", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        Spacer(Modifier.height(14.dp))
+        Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
+            CoverVinyl(Modifier.fillMaxSize(), song.artUri, vm.isPlaying, c.primary)
+            if (!hasCover) {
+                Row(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp).height(44.dp).clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFFF3F3F3)).clickable(onClick = onFindCover).padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Search, null, tint = Color(0xFF111111), modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Buscar portada", color = Color(0xFF111111), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+            }
         }
-        Spacer(Modifier.height(22.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(song.title, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp)
-                Text(song.artist, fontSize = 16.sp, color = c.onSurfaceVariant)
+        Spacer(Modifier.height(20.dp))
+        Box(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 50.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(song.title, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(song.artist, fontSize = 16.sp, color = c.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             val liked = song.id in vm.likes
-            IconButton(onClick = { vm.toggleLike(song.id) }) {
+            IconButton(onClick = { vm.toggleLike(song.id) }, modifier = Modifier.align(Alignment.CenterEnd)) {
                 Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "Quitar de favoritos" else "Me gusta",
                     tint = if (liked) c.primary else ink, modifier = Modifier.size(28.dp))
             }
@@ -1157,7 +1199,7 @@ private fun BoxButton(icon: ImageVector, label: String, modifier: Modifier, onCl
 // ================= Letra =================
 
 @Composable
-private fun LyricsScreen(vm: MusicViewModel, onClose: () -> Unit, onEdit: () -> Unit) {
+private fun LyricsScreen(vm: MusicViewModel, backdrop: Brush, onClose: () -> Unit, onEdit: () -> Unit) {
     val song = vm.current ?: return
     val c = MaterialTheme.colorScheme
     val raw = vm.lyricsFor(song.id)
@@ -1167,7 +1209,7 @@ private fun LyricsScreen(vm: MusicViewModel, onClose: () -> Unit, onEdit: () -> 
     val listState = rememberLazyListState()
     LaunchedEffect(currentIndex) { if (currentIndex > 1) listState.animateScrollToItem(currentIndex - 1) }
 
-    Column(Modifier.fillMaxSize().background(c.background).statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxSize().background(backdrop).pointerInput(Unit) {}.statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, "Cerrar letra", modifier = Modifier.size(30.dp)) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {

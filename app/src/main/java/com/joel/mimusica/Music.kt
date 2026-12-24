@@ -30,9 +30,14 @@ data class Song(
     val dateAdded: Long = 0L,
     /** Carpeta donde está guardada, por ejemplo "Music/Rock". */
     val folder: String = "Agregadas con +",
+    /** Datos que trae el archivo, aunque los hayas corregido (sirven para el respaldo). */
+    val fileTitle: String = title,
+    val fileArtist: String = artist,
+    val mediaAlbumId: Long = albumId,
+    val edited: Boolean = false,
 ) {
     val artUri: Uri
-        get() = artFile ?: ContentUris.withAppendedId(ALBUM_ART, albumId)
+        get() = artFile ?: ContentUris.withAppendedId(ALBUM_ART, mediaAlbumId)
 
     fun toMediaItem(): MediaItem = MediaItem.Builder()
         .setMediaId(id.toString())
@@ -140,6 +145,25 @@ class Store(context: Context) {
 
     fun saveLyrics(songId: Long, text: String?) {
         prefs.edit().apply { if (text.isNullOrBlank()) remove("lyr_$songId") else putString("lyr_$songId", text) }.apply()
+    }
+
+    // ---------- Datos corregidos ----------
+    fun edits(): Map<Long, SongEdit> = try {
+        val root = JSONObject(prefs.getString("edits", "{}") ?: "{}")
+        root.keys().asSequence().associate { k ->
+            val o = root.getJSONObject(k)
+            k.toLong() to SongEdit(o.getString("t"), o.getString("a"), o.getString("al"), o.optString("art").ifEmpty { null })
+        }
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    fun saveEdits(map: Map<Long, SongEdit>) {
+        val root = JSONObject()
+        map.forEach { (id, e) ->
+            root.put(id.toString(), JSONObject().put("t", e.title).put("a", e.artist).put("al", e.album).put("art", e.art ?: ""))
+        }
+        prefs.edit().putString("edits", root.toString()).apply()
     }
 
     // ---------- Perfil y apariencia ----------

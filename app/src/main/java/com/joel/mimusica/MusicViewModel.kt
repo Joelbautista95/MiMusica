@@ -128,20 +128,118 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var coverJob: kotlinx.coroutines.Job? = null
+
     fun load() {
         viewModelScope.launch {
+            reload()
+            readCovers()
+        }
+    }
+
+    /** Lee en segundo plano las portadas que vienen dentro de los archivos. */
+    private fun readCovers() {
+        if (coverJob?.isActive == true) return
+        val ctx = getApplication<Application>()
+        coverJob = viewModelScope.launch {
+            val todo = withContext(Dispatchers.IO) { Covers.pending(ctx, songs) }
+            if (todo.isEmpty()) return@launch
+            // La que está sonando va primero.
+            val ordered = todo.sortedBy { if (it.id == current?.id) 0 else 1 }
+            var found = false
+            ordered.forEachIndexed { i, s ->
+                if (withContext(Dispatchers.IO) { Covers.extract(ctx, s) }) found = true
+                if (found && (i == 0 || i % 40 == 39 || i == ordered.lastIndex)) {
+                    reload()
+                    found = false
+                }
+            }
+        }
+    }
+
+    private suspend fun reload() {
             val list = withContext(Dispatchers.IO) {
                 val phone = try { MusicRepository.load(getApplication()) } catch (_: Exception) { emptyList() }
                 // Une lo que encontró Android con lo que agregaste tú, sin repetir canciones.
                 val known = phone.map { "${it.title.lowercase()}|${it.artist.lowercase()}|${it.duration / 2000}" }.toHashSet()
                 val extra = store.imported().filter { "${it.title.lowercase()}|${it.artist.lowercase()}|${it.duration / 2000}" !in known }
                 val hidden = store.hidden()
-                (phone + extra).filter { it.id !in hidden }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+                val edits = store.edits()
+                Covers.attachCached(getApplication(), (phone + extra).filter { it.id !in hidden })
+                    .map { s -> edits[s.id]?.let { s.withEdit(it) } ?: s }
+                    .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
             }
             songs = list
             byId = list.associateBy { it.id }
             loaded = true
             sync()
+    }
+
+    // ---------- Editar datos y portada ----------
+
+    /** Guarda los datos corregidos. [cover] es una foto de la galería o una dirección de internet. */
+    fun saveEdit(song: Song, title: String, artist: String, album: String, cover: Any?, onDone: (Boolean) -> Unit) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val edits = store.edits().toMutableMap()
+            val old = edits[song.id]?.art
+            val art = if (cover == null) old else withContext(Dispatchers.IO) { Covers.saveImage(ctx, cover, song.id) }
+            if (cover != null && art == null) {
+                message = "No se pudo guardar la portada"
+                onDone(false)
+                return@launch
+            }
+            edits[song.id] = SongEdit(
+                title.trim().ifEmpty { song.title },
+                artist.trim().ifEmpty { "Artista desconocido" },
+                album.trim().ifEmpty { "Sin álbum" },
+                art,
+            )
+            store.saveEdits(edits)
+            if (old != null && old != art) deleteCover(old)
+            reload()
+            refreshInQueue(song.id)
+            message = "Datos guardados"
+            onDone(true)
+        }
+    }
+
+    /** Vuelve a los datos que trae el archivo. */
+    fun undoEdit(song: Song, onDone: () -> Unit) {
+        viewModelScope.launch {
+            val edits = store.edits().toMutableMap()
+            edits.remove(song.id)?.art?.let { deleteCover(it) }
+            store.saveEdits(edits)
+            reload()
+            refreshInQueue(song.id)
+            message = "Datos originales recuperados"
+            onDone()
+        }
+    }
+
+    private fun deleteCover(uri: String) {
+        Uri.parse(uri).path?.let { try { java.io.File(it).delete() } catch (_: Exception) { } }
+    }
+
+    /** Actualiza la notificación sin cortar la música. */
+    private fun refreshInQueue(id: Long) {
+        val c = controller ?: return
+        val item = byId[id]?.toMediaItem() ?: return
+        for (i in 0 until c.mediaItemCount) {
+            if (c.getMediaItemAt(i).mediaId == id.toString()) c.replaceMediaItem(i, item)
+        }
+    }
+
+    /** Busca portada y datos en internet; null = no hubo conexión. */
+    suspend fun searchCovers(query: String, song: Song): List<CoverResult>? = withContext(Dispatchers.IO) {
+        try {
+            Covers.search(query, song.duration).ifEmpty {
+                // Sin resultados con el artista: prueba solo con el título.
+                if (query == Covers.queryFor(song)) Covers.search(Covers.queryFor(song.copy(artist = "Artista desconocido")), song.duration)
+                else emptyList()
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -371,6 +469,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         ids.forEach { dropFromQueue(it) }
         if (songs.any { it.imported }) store.saveImported(store.imported().filterNot { it.id in ids })
         songs.forEach { s -> s.artFile?.path?.let { try { java.io.File(it).delete() } catch (_: Exception) { } } }
+        store.saveEdits(store.edits() - ids)
         likes = likes - ids
         store.saveLikes(likes)
         playlists = playlists.map { p -> p.copy(ids = p.ids.filterNot { it in ids }) }
@@ -487,14 +586,14 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Respaldo ----------
 
-    private fun songKey(s: Song) = "${s.title.lowercase()}|${s.artist.lowercase()}"
+    private fun songKey(s: Song) = "${s.fileTitle.lowercase()}|${s.fileArtist.lowercase()}"
 
     fun exportBackup(uri: Uri) {
         val ctx = getApplication<Application>()
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
                 try {
-                    val ref = { s: Song -> org.json.JSONObject().put("t", s.title).put("a", s.artist) }
+                    val ref = { s: Song -> org.json.JSONObject().put("t", s.fileTitle).put("a", s.fileArtist) }
                     val root = org.json.JSONObject()
                     root.put("app", "Disco").put("v", 1)
                     root.put("likes", org.json.JSONArray(likes.mapNotNull { byId[it] }.map(ref)))
@@ -504,6 +603,14 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     }))
                     root.put("lyrics", org.json.JSONArray(songs.mapNotNull { s ->
                         store.lyrics(s.id)?.let { ref(s).put("text", it) }
+                    }))
+                    root.put("edits", org.json.JSONArray(store.edits().mapNotNull { (id, e) ->
+                        byId[id]?.let { s ->
+                            ref(s).put("title", e.title).put("artist", e.artist).put("album", e.album).apply {
+                                val f = e.art?.let { Uri.parse(it).path }?.let { java.io.File(it) }
+                                if (f != null && f.exists()) put("cover", android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP))
+                            }
+                        }
                     }))
                     ctx.contentResolver.openOutputStream(uri)?.use { it.write(root.toString(2).toByteArray()) }
                     true
@@ -544,6 +651,20 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                             find(o)?.let { store.saveLyrics(it.id, o.optString("text")) }
                         }
                     }
+                    root.optJSONArray("edits")?.let { a ->
+                        val edits = store.edits().toMutableMap()
+                        for (i in 0 until a.length()) {
+                            val o = a.getJSONObject(i)
+                            val s = find(o) ?: continue
+                            val art = o.optString("cover").takeIf { it.isNotEmpty() }?.let { b64 ->
+                                val f = Covers.newEditFile(ctx, s.id)
+                                f.writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+                                Uri.fromFile(f).toString()
+                            }
+                            edits[s.id] = SongEdit(o.optString("title"), o.optString("artist"), o.optString("album"), art)
+                        }
+                        store.saveEdits(edits)
+                    }
                     newLikes to newLists
                 } catch (_: Exception) {
                     null
@@ -556,6 +677,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 store.saveLikes(likes)
                 playlists = result.second
                 store.savePlaylists(playlists)
+                reload()
                 message = "Respaldo recuperado"
             }
         }

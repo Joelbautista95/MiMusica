@@ -204,6 +204,10 @@ fun SeekBar(
     onSeekEnd: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Siempre usa la canción actual, aunque cambie mientras la barra está en pantalla.
+    val seek by androidx.compose.runtime.rememberUpdatedState(onSeek)
+    val seekStart by androidx.compose.runtime.rememberUpdatedState(onSeekStart)
+    val seekEnd by androidx.compose.runtime.rememberUpdatedState(onSeekEnd)
     var dragging by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val knob by androidx.compose.animation.core.animateDpAsState(if (dragging) 11.dp else 7.dp, label = "knob")
     val line by androidx.compose.animation.core.animateDpAsState(if (dragging) 6.dp else 4.dp, label = "line")
@@ -217,17 +221,17 @@ fun SeekBar(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     dragging = true
-                    onSeekStart()
-                    onSeek((down.position.x / size.width).coerceIn(0f, 1f))
+                    seekStart()
+                    seek((down.position.x / size.width).coerceIn(0f, 1f))
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) break
-                        onSeek((change.position.x / size.width).coerceIn(0f, 1f))
+                        seek((change.position.x / size.width).coerceIn(0f, 1f))
                         change.consume()
                     }
                     dragging = false
-                    onSeekEnd()
+                    seekEnd()
                 }
             },
     ) {
