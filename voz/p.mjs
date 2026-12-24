@@ -1,3 +1,4 @@
+process.on("uncaughtException", e => { console.log("::error::" + String(e.stack).replace(/\n/g, " ").slice(0, 600)); process.exit(1) })
 import { pipeline } from '@huggingface/transformers'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
@@ -8,13 +9,13 @@ const S = [
   { n: 'pop voz', f: 'America the Beautiful (male vocalist) - United States Navy Band.opus', l: 'english', r: 'O beautiful for spacious skies for amber waves of grain for purple mountain majesties above the fruited plain america america god shed his grace on thee and crown thy good with brotherhood from sea to shining sea' },
   { n: 'jazz', f: 'Amazing Grace (USAFB jazz vocal).ogg', l: 'english', r: 'amazing grace how sweet the sound that saved a wretch like me i once was lost but now am found was blind but now i see' },
 ]
-const es = await find('filetype:audio "Cielito Lindo"'); note('Cielito: ' + es.join(' | '))
+let es = []; try { es = await find('filetype:audio "Cielito Lindo"') } catch (e) { note('api ' + e.message) } note('Cielito: ' + es.join(' | '))
 for (const t of es.slice(0, 2)) S.push({ n: 'es', f: t.replace('File:', ''), l: 'spanish', r: 'ay ay ay ay canta y no llores porque cantando se alegran cielito lindo los corazones' })
 const N = x => x.toLowerCase().normalize('NFD').replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(Boolean)
 const lcs = (a, b) => { let p = Array(b.length + 1).fill(0); for (const x of a) { const c = [0]; b.forEach((y, j) => c.push(x === y ? p[j] + 1 : Math.max(p[j + 1], c[j]))); p = c } return p[b.length] }
 for (const s of S) {
   const r = await fetch('https://commons.wikimedia.org/wiki/Special:FilePath/' + encodeURIComponent(s.f), { headers: H })
-  if (!r.ok) { note(s.f + ' ' + r.status); continue }
+  await new Promise(z => setTimeout(z, 1500)); if (!r.ok) { note(s.f + ' ' + r.status); continue }
   fs.writeFileSync('a.bin', Buffer.from(await r.arrayBuffer()))
   execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', 'a.bin', '-t', '150', '-ac', '1', '-ar', '16000', '-f', 'f32le', 'a.raw'])
   const b = fs.readFileSync('a.raw'); s.a = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length))

@@ -10,5 +10,5 @@ jobs:
       - run: sudo apt-get install -y ffmpeg >/dev/null 2>&1 || true
       - run: npm init -y >/dev/null && npm i @huggingface/transformers@4.3.2 >/dev/null
         working-directory: voz
-      - run: node p.mjs
+      - run: node p.mjs 2>&1 | tee s.txt || (tail -5 s.txt | sed "s/^/::error::/"; exit 1)
         working-directory: voz
