@@ -1,7 +1,7 @@
 {
   "name": "disco",
   "productName": "Disco",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "description": "Disco: tu música, sin suscripción",
   "author": "Joel Bautista",
@@ -30,11 +30,18 @@
       "deleteAppDataOnUninstall": false,
       "artifactName": "Disco-Instalador.exe",
       "shortcutName": "Disco"
+    },
+    "publish": {
+      "provider": "generic",
+      "url": "https://github.com/Joelbautista95/MiMusica/releases/download/windows"
     }
   },
   "devDependencies": {
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "playwright-core": "^1.66.1"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

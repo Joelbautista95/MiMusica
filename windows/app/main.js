@@ -1,6 +1,7 @@
 // Disco para Windows: abre el reproductor en su propia ventana.
 const { app, BrowserWindow, ipcMain, Menu, net } = require('electron')
 const path = require('path')
+const { autoUpdater } = require('electron-updater')
 
 if (!app.requestSingleInstanceLock()) app.quit()
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
@@ -36,7 +37,39 @@ ipcMain.handle('image', async (_, url) => {
   return (await get(u.href)).arrayBuffer()
 })
 
+// ---------- Actualizaciones ----------
+// Al abrir solo revisa si hay versión nueva; se descarga e instala cuando tocas "Actualizar".
+const up = { s: 'idle', v: app.getVersion(), n: '', p: 0 }
+const tell = x => { Object.assign(up, x); if (win && !win.isDestroyed()) win.webContents.send('update', { ...up }) }
+autoUpdater.autoDownload = false
+autoUpdater.autoInstallOnAppQuit = false
+autoUpdater.on('update-available', i => tell({ s: 'available', n: i.version }))
+autoUpdater.on('update-not-available', () => tell({ s: 'none' }))
+autoUpdater.on('download-progress', d => tell({ s: 'downloading', p: d.percent }))
+autoUpdater.on('update-downloaded', () => {
+  tell({ s: 'ready' })
+  // Un momento para que se guarde todo; luego instala sin preguntar y vuelve a abrir Disco.
+  setTimeout(() => autoUpdater.quitAndInstall(true, true), 1500)
+})
+autoUpdater.on('error', e => { console.error(e); tell({ s: 'error' }) })
+async function check(quiet) {
+  if (!app.isPackaged || ['checking', 'downloading', 'ready'].includes(up.s)) return
+  tell({ s: 'checking' })
+  try { await autoUpdater.checkForUpdates() } catch { tell({ s: quiet ? 'idle' : 'error' }) }
+}
+ipcMain.handle('update-state', () => ({ ...up }))
+ipcMain.handle('update-check', () => check(false))
+ipcMain.handle('update-install', async () => {
+  if (up.s !== 'available') return
+  tell({ s: 'downloading', p: 0 })
+  try { await autoUpdater.downloadUpdate() } catch { tell({ s: 'error' }) }
+})
+
 Menu.setApplicationMenu(null)
-app.whenReady().then(open)
+app.whenReady().then(() => {
+  open()
+  setTimeout(() => check(true), 4000)
+  setInterval(() => { if (up.s !== 'available') check(true) }, 6 * 3600 * 1000)
+})
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus() } })
 app.on('window-all-closed', () => app.quit())

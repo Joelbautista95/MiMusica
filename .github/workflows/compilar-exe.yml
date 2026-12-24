@@ -28,18 +28,32 @@ jobs:
 
       - name: Instalar y probar
         run: |
-          ./dist/Disco-Instalador.exe //S
           EXE="$(cygpath "$LOCALAPPDATA")/Programs/disco/Disco.exe"
+          cat dist/latest.yml
+          npx electron-builder --win nsis --x64 --publish never -c.directories.output=dist2 -c.extraMetadata.version=99.0.0
+          ./dist/Disco-Instalador.exe //S
           for i in $(seq 1 60); do [ -f "$EXE" ] && break; sleep 2; done
-          sleep 5; ls -la "$EXE"; taskkill //F //IM Disco.exe || true
-          node prueba/prueba.js "$(cygpath -w "$EXE")" 2>&1 | tee salida.txt
-          while read -r l; do echo "::notice::$l"; done < salida.txt
-          grep -q "Guarda la musica" salida.txt
+          sleep 5; taskkill //F //IM Disco.exe || true
+          set +e
+          {
+            node prueba/prueba.js "$(cygpath -w "$EXE")"
+            printf 'provider: generic\nurl: http://127.0.0.1:8099\nupdaterCacheDirName: disco-updater\n' > "$(dirname "$EXE")/resources/app-update.yml"
+            node prueba/actualizar.js "$(cygpath -w "$EXE")" dist2
+          } 2>&1 | tee salida.txt
+          tail -8 salida.txt | while read -r l; do echo "::notice::$l"; done
+          grep -q "Guarda la musica" salida.txt && grep -q "Actualizacion correcta" salida.txt
 
+      - id: v
+        run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      # Dirección fija: de aquí lee Disco si hay versión nueva.
       - name: Publicar instalador
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: windows-v1.8.0
-          name: Disco 1.8 para Windows
+          tag_name: windows
+          name: Disco ${{ steps.v.outputs.v }} para Windows
           make_latest: 'false'
-          files: windows/dist/Disco-Instalador.exe
+          files: |
+            windows/dist/Disco-Instalador.exe
+            windows/dist/Disco-Instalador.exe.blockmap
+            windows/dist/latest.yml
