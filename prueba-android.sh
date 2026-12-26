@@ -4,6 +4,7 @@ adb root; sleep 3; adb wait-for-device
 adb shell settings put global hidden_api_policy 1
 for f in uno dos tres; do adb push $f.mp3 /sdcard/Music/$f.mp3; adb shell content call --uri content://media --method scan_file --arg /sdcard/Music/$f.mp3; done
 sleep 4
+echo "::notice::Canciones: $(adb shell content query --uri content://media/external/audio/media --projection title:duration:is_music | tr "\n" " " | cut -c1-300)"
 adb install -r -g Disco.apk; adb install -r -g prueba.apk
 adb shell pm grant com.joel.mimusica android.permission.READ_MEDIA_AUDIO
 adb logcat -c

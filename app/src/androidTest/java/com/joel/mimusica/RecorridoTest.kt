@@ -24,7 +24,7 @@ class RecorridoTest {
     private var n = 0
 
     private fun find(s: BySelector, ms: Long = 15_000, what: String = s.toString()): UiObject2 =
-        d.wait(Until.findObject(s), ms) ?: run { shot("fallo"); throw AssertionError("No aparece: $what") }
+        d.wait(Until.findObject(s), ms) ?: run { shot("fallo"); Log.i("RECORRIDO", "En pantalla: " + d.findObjects(By.textStartsWith("")).mapNotNull { it.text }.filter { it.isNotBlank() }.joinToString(" | ").take(420)); throw AssertionError("No aparece: $what") }
     private fun tap(text: String, ms: Long = 15_000) { find(By.text(text), ms, text).click(); Thread.sleep(900) }
     private fun shot(name: String) { d.takeScreenshot(File(ctx.getExternalFilesDir(null), "%02d-%s.png".format(++n, name))) }
     private fun ok(msg: String) { Log.i("RECORRIDO", msg) }
