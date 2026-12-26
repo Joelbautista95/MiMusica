@@ -3,7 +3,7 @@ name: Compilar APK
 on:
   push:
     branches: [main]
-    paths-ignore: ['windows/**', '.github/**']
+    paths-ignore: ['windows/**', '.github/workflows/compilar-exe.yml']
   workflow_dispatch:
 
 permissions:
@@ -22,20 +22,36 @@ jobs:
 
       - name: Compilar
         run: |
-          echo "SDK: $ANDROID_HOME"
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          ./gradlew assembleDebug assembleDebugAndroidTest --no-daemon > salida.txt 2>&1 || { grep -E "^e: |FAILED|error:|went wrong" -A2 salida.txt | head -30 | while read -r l; do echo "::error::$l"; done; tail -60 salida.txt; exit 1; }
           cp app/build/outputs/apk/debug/app-debug.apk Disco.apk
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk prueba.apk
 
-      - name: Guardar APK
-        uses: actions/upload-artifact@v4
+      - name: Preparar teléfono virtual y canciones de prueba
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          sudo apt-get install -y -qq ffmpeg imagemagick >/dev/null
+          t() { ffmpeg -loglevel error -y -f lavfi -i "sine=frequency=$4:duration=$3" -metadata title="$1" -metadata artist="$2" -metadata album="Prueba" "$5"; }
+          t "La Bikina" "Luis Miguel" 179 330 uno.mp3
+          t "Ángel de prueba" "Artista A" 60 440 dos.mp3
+          t "Zeta corta" "Artista B" 45 550 tres.mp3
+
+      - name: Probar en un teléfono virtual
+        uses: reactivecircus/android-emulator-runner@v2
         with:
-          name: Disco-apk
-          path: Disco.apk
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          script: bash prueba-android.sh
 
       - name: Publicar en Releases (para descargar desde el celular)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: Disco v1.0.${{ github.run_number }}
-          files: Disco.apk
+          files: |
+            Disco.apk
+            pantallas.jpg

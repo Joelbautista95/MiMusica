@@ -71,7 +71,7 @@ import com.joel.mimusica.Song
 import com.joel.mimusica.formatTime
 
 @Composable
-private fun BackRow(onClose: () -> Unit) {
+fun BackRow(onClose: () -> Unit) {
     Row(
         Modifier.clip(RoundedCornerShape(22.dp)).clickable(onClick = onClose).heightIn(min = 48.dp).padding(end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

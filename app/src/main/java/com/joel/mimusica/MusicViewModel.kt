@@ -73,6 +73,10 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var theme by mutableStateOf(store.theme)
         private set
+    var color by mutableStateOf(store.color)
+        private set
+    var sort by mutableStateOf(store.sort)
+        private set
     var history by mutableStateOf(store.history())
         private set
     var eqPreset by mutableIntStateOf(store.eqPreset)
@@ -280,6 +284,21 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             if (c.playbackState == Player.STATE_IDLE) c.prepare()
             c.play()
         }
+    }
+
+    fun pause() { controller?.pause() }
+
+    /** Posición exacta en este momento. */
+    fun now(): Long = controller?.currentPosition ?: position
+
+    /** Empieza la canción desde cero (para sincronizar su letra). */
+    fun playFromStart(song: Song) {
+        val c = controller ?: return
+        if (c.currentMediaItem?.mediaId == song.id.toString()) {
+            seekTo(0)
+            if (c.playbackState == Player.STATE_IDLE) c.prepare()
+            c.play()
+        } else play(listOf(song), 0, "Biblioteca")
     }
 
     fun next() { controller?.seekToNext() }
@@ -575,12 +594,94 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         store.theme = t
     }
 
+    fun changeColor(key: String) {
+        color = key
+        store.color = key
+    }
+
+    // ---------- Orden de las listas ----------
+
+    fun changeSort(key: String) {
+        sort = key
+        store.sort = key
+    }
+
+    fun sorted(list: List<Song>): List<Song> {
+        // Orden en español: "Ángel" va con la A, no al final.
+        val collator = java.text.Collator.getInstance(java.util.Locale("es", "MX")).apply { strength = java.text.Collator.PRIMARY }
+        val byTitle = list.map { it to collator.getCollationKey(it.title) }.sortedWith { a, b -> a.second.compareTo(b.second) }.map { it.first }
+        return when (sort) {
+            "artist" -> byTitle.map { it to collator.getCollationKey(it.artist) }.sortedWith { a, b -> a.second.compareTo(b.second) }.map { it.first }
+            "new" -> byTitle.sortedByDescending { it.dateAdded }
+            "dur" -> byTitle.sortedBy { it.duration }
+            "plays" -> Stats.total(getApplication(), false).let { t -> byTitle.sortedByDescending { t[it.id]?.plays ?: 0 } }
+            else -> byTitle
+        }
+    }
+
     // ---------- Letras ----------
 
-    fun lyricsFor(id: Long): String? = store.lyrics(id)
+    /** Cambia cada vez que se guarda una letra, para que la pantalla se entere. */
+    private var lyricsRev by mutableIntStateOf(0)
+
+    fun lyricsFor(id: Long): String? {
+        lyricsRev
+        return store.lyrics(id)
+    }
+
+    /** Busca letras en internet; null = no hubo conexión. */
+    suspend fun searchLyrics(query: String, song: Song): List<LyricHit>? = withContext(Dispatchers.IO) {
+        try { Lyrics.search(query, song.duration) } catch (_: Exception) { null }
+    }
+
+    private val lyricsAsked = HashSet<Long>()
+    var lyricsLoading by mutableStateOf<Long?>(null)
+        private set
+
+    /** Al abrir la letra de una canción sin letra, la busca sola una vez. */
+    fun autoLyrics(song: Song) {
+        if (store.lyrics(song.id) != null || song.artist == "Artista desconocido" || !lyricsAsked.add(song.id)) return
+        viewModelScope.launch {
+            lyricsLoading = song.id
+            val text = withContext(Dispatchers.IO) {
+                try { Lyrics.sure(song) } catch (_: Exception) { lyricsAsked.remove(song.id); null }
+            }
+            if (text != null && store.lyrics(song.id) == null) { store.saveLyrics(song.id, text); lyricsRev++ }
+            if (lyricsLoading == song.id) lyricsLoading = null
+        }
+    }
+
+    private var allJob: kotlinx.coroutines.Job? = null
+
+    /** Busca la letra de todas las canciones que no tienen. */
+    fun allLyrics() {
+        if (allJob?.isActive == true || importing != null) return
+        val todo = songs.filter { store.lyrics(it.id) == null && it.artist != "Artista desconocido" }
+        if (todo.isEmpty()) { message = "Tus canciones ya tienen letra o les falta el artista"; return }
+        allJob = viewModelScope.launch {
+            var found = 0
+            var bad = 0
+            for ((i, s) in todo.withIndex()) {
+                importing = "Buscando letras: ${i + 1} de ${todo.size}"
+                try {
+                    val text = withContext(Dispatchers.IO) { Lyrics.sure(s) }
+                    bad = 0
+                    if (text != null && store.lyrics(s.id) == null) { store.saveLyrics(s.id, text); lyricsRev++; found++ }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (++bad > 3) break
+                }
+                delay(350)
+            }
+            importing = null
+            message = (if (bad > 3) "Se cortó la conexión. " else "") + "Letras encontradas: $found de ${todo.size}"
+        }
+    }
 
     fun saveLyrics(id: Long, text: String) {
         store.saveLyrics(id, text)
+        lyricsRev++
         message = if (text.isBlank()) "Letra borrada" else "Letra guardada"
     }
 
@@ -603,6 +704,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     }))
                     root.put("lyrics", org.json.JSONArray(songs.mapNotNull { s ->
                         store.lyrics(s.id)?.let { ref(s).put("text", it) }
+                    }))
+                    root.put("stats", org.json.JSONArray(Stats.byMonth(ctx).flatMap { (m, map) ->
+                        map.mapNotNull { (id, h) -> byId[id]?.let { ref(it).put("m", m).put("n", h.plays).put("ms", h.ms) } }
                     }))
                     root.put("edits", org.json.JSONArray(store.edits().mapNotNull { (id, e) ->
                         byId[id]?.let { s ->
@@ -665,6 +769,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         store.saveEdits(edits)
                     }
+                    root.optJSONArray("stats")?.let { a ->
+                        for (i in 0 until a.length()) {
+                            val o = a.getJSONObject(i)
+                            find(o)?.let { Stats.restore(ctx, it.id, o.getString("m"), Stats.Heard(o.optInt("n"), o.optLong("ms"))) }
+                        }
+                        Stats.save(ctx)
+                    }
                     newLikes to newLists
                 } catch (_: Exception) {
                     null
@@ -674,6 +785,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 message = "Ese archivo no es un respaldo de Disco"
             } else {
                 likes = result.first
+                lyricsRev++
                 store.saveLikes(likes)
                 playlists = result.second
                 store.savePlaylists(playlists)

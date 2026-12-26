@@ -48,7 +48,10 @@ import androidx.compose.material.icons.automirrored.rounded.Subject
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.Delete
@@ -137,16 +140,19 @@ private fun List<Song>.matching(q: String): List<Song> {
 
 /** Canciones que muestra una ruta de lista (vacío si la ruta es de grupos). */
 private fun songsFor(vm: MusicViewModel, r: Route): List<Song> = when (r.type) {
-    "songs" -> vm.songs
-    "likes" -> vm.songs.filter { it.id in vm.likes }
+    "songs" -> vm.sorted(vm.songs)
+    "likes" -> vm.sorted(vm.songs.filter { it.id in vm.likes })
     "recent" -> vm.history.mapNotNull { vm.songById(it) }
     "new" -> vm.songs.sortedByDescending { it.dateAdded }.take(50)
     "album" -> vm.songs.filter { it.albumId.toString() == r.key }
-    "artist" -> vm.songs.filter { it.artist == r.key }
-    "folder" -> vm.songs.filter { it.folder == r.key }
+    "artist" -> vm.sorted(vm.songs.filter { it.artist == r.key })
+    "folder" -> vm.sorted(vm.songs.filter { it.folder == r.key })
     "playlist" -> vm.playlists.find { it.id == r.key }?.ids?.mapNotNull { vm.songById(it) } ?: emptyList()
     else -> emptyList()
 }
+
+private val SORTS = listOf("az" to "Título", "artist" to "Artista", "new" to "Más recientes", "dur" to "Duración", "plays" to "Más escuchadas")
+private val SORTABLE = listOf("songs", "likes", "artist", "folder")
 
 private val TAB_NAMES = listOf("Inicio", "Buscar", "Biblioteca", "Ajustes")
 
@@ -175,6 +181,8 @@ fun App(vm: MusicViewModel) {
     var themeOpen by remember { mutableStateOf(false) }
     var profileOpen by remember { mutableStateOf(false) }
     var nameOpen by remember { mutableStateOf(false) }
+    var findLyricsFor by remember { mutableStateOf<Song?>(null) }
+    var tapSyncFor by remember { mutableStateOf<Song?>(null) }
     var lyricsEditFor by remember { mutableStateOf<Song?>(null) }
     var editFor by remember { mutableStateOf<Song?>(null) }
     var coverFor by remember { mutableStateOf<Song?>(null) }
@@ -182,7 +190,7 @@ fun App(vm: MusicViewModel) {
     // Colores del reproductor según la portada, e íconos de la barra de estado que se lean encima.
     val tint = rememberCoverTint(vm.current?.artUri)
     val darkTheme = isDark(vm.theme)
-    val playerOnTop = (nowPlayingOpen || lyricsOpen) && vm.current != null && editFor == null && coverFor == null
+    val playerOnTop = (nowPlayingOpen || lyricsOpen) && vm.current != null && editFor == null && coverFor == null && findLyricsFor == null && tapSyncFor == null
     val darkBars = darkTheme || (playerOnTop && tint != null)
     val view = LocalView.current
     LaunchedEffect(darkBars) {
@@ -311,8 +319,10 @@ fun App(vm: MusicViewModel) {
             visible = lyricsOpen && vm.current != null,
             enter = slideInVertically { it }, exit = slideOutVertically { it },
         ) {
-            PlayerTheme(tint) { backdrop -> LyricsScreen(vm, backdrop, onClose = { lyricsOpen = false }, onEdit = { lyricsEditFor = vm.current }) }
+            PlayerTheme(tint) { backdrop -> LyricsScreen(vm, backdrop, onClose = { lyricsOpen = false }, onEdit = { lyricsEditFor = vm.current }, onFind = { findLyricsFor = vm.current }, onSync = { tapSyncFor = vm.current }) }
         }
+        findLyricsFor?.let { s -> FindLyricsScreen(vm, s, onManual = { findLyricsFor = null; lyricsEditFor = s }, onClose = { findLyricsFor = null }) }
+        tapSyncFor?.let { s -> TapSyncScreen(vm, s, onClose = { tapSyncFor = null }) }
         editFor?.let { s -> EditSongScreen(vm, s, onSearch = { coverFor = s }, onClose = { editFor = null }) }
         coverFor?.let { s ->
             SearchCoverScreen(
@@ -327,7 +337,7 @@ fun App(vm: MusicViewModel) {
     // ---------- Menú de una canción ----------
     menuSong?.let { s ->
         ModalBottomSheet(onDismissRequest = { menuSong = null }) {
-            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
                 Text(s.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(s.artist, fontSize = 14.sp, color = colors.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
@@ -339,7 +349,9 @@ fun App(vm: MusicViewModel) {
                 }
                 SheetItem("Agregar a playlist") { menuSong = null; addSongs = listOf(s) }
                 SheetItem("Editar datos y portada") { menuSong = null; editFor = vm.songById(s.id) ?: s }
-                SheetItem("Letra") { menuSong = null; lyricsEditFor = s }
+                SheetItem("Buscar letra") { menuSong = null; findLyricsFor = s }
+                SheetItem("Escribir o pegar letra") { menuSong = null; lyricsEditFor = s }
+                if (!vm.lyricsFor(s.id).isNullOrBlank()) SheetItem("Sincronizar letra tocando") { menuSong = null; tapSyncFor = s }
                 val r = routes.lastOrNull()
                 if (r != null && r.type == "playlist" && !nowPlayingOpen) {
                     SheetItem("Quitar de esta playlist") { vm.removeFromPlaylist(r.key, s.id); menuSong = null }
@@ -472,12 +484,9 @@ fun App(vm: MusicViewModel) {
     // ---------- Tema ----------
     if (themeOpen) {
         ModalBottomSheet(onDismissRequest = { themeOpen = false }) {
-            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-                Text("Tema", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(8.dp))
-                CheckItem("Automático (como tu teléfono)", vm.theme == "auto") { vm.changeTheme("auto") }
-                CheckItem("Claro", vm.theme == "light") { vm.changeTheme("light") }
-                CheckItem("Oscuro", vm.theme == "dark") { vm.changeTheme("dark") }
+            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
+                Text("Apariencia", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                AppearancePanel(vm)
             }
         }
     }
@@ -723,6 +732,12 @@ private fun NavItem(icon: NavIcon, label: String, active: Boolean, modifier: Mod
 
 // ================= Inicio =================
 
+private fun greeting(): String = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+    in 5..11 -> "Buenos días"
+    in 12..18 -> "Buenas tardes"
+    else -> "Buenas noches"
+}
+
 @Composable
 private fun HomeScreen(vm: MusicViewModel, onOpen: (Route) -> Unit, onAdd: () -> Unit, onProfile: () -> Unit, onNewPlaylist: () -> Unit) {
     val c = MaterialTheme.colorScheme
@@ -735,7 +750,10 @@ private fun HomeScreen(vm: MusicViewModel, onOpen: (Route) -> Unit, onAdd: () ->
         }
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Hola, ${vm.profileName}", fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f)) {
+                Text(greeting(), fontSize = 16.sp, color = c.onSurfaceVariant)
+                Text(vm.profileName, fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             AddButton(onAdd)
         }
         Spacer(Modifier.height(22.dp))
@@ -760,7 +778,8 @@ private fun HomeScreen(vm: MusicViewModel, onOpen: (Route) -> Unit, onAdd: () ->
         SectionTitle("Tu música")
         MenuRow(Icons.Rounded.Favorite, "Favoritos", vm.likes.size.toString()) { onOpen(Route("likes", title = "Favoritos")) }
         MenuRow(Icons.Rounded.History, "Escuchadas hace poco") { onOpen(Route("recent", title = "Escuchadas hace poco")) }
-        MenuRow(Icons.Rounded.Download, "Agregadas hace poco", divider = false) { onOpen(Route("new", title = "Agregadas hace poco")) }
+        MenuRow(Icons.Rounded.Download, "Agregadas hace poco") { onOpen(Route("new", title = "Agregadas hace poco")) }
+        MenuRow(Icons.Rounded.BarChart, "Tu resumen", divider = false) { onOpen(Route("stats", title = "Tu resumen")) }
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Tus playlists", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.onSurfaceVariant, modifier = Modifier.weight(1f))
@@ -912,6 +931,7 @@ private fun LibraryScreen(vm: MusicViewModel, onOpen: (Route) -> Unit, onAdd: ()
 
 // ================= Listas (canciones, álbumes, artistas, playlists, carpetas) =================
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RouteScreen(
     vm: MusicViewModel, r: Route, parent: String,
@@ -922,7 +942,8 @@ private fun RouteScreen(
     val selecting = selected.isNotEmpty()
     val currentId = vm.current?.id
     val isGroup = r.type in listOf("albums", "artists", "playlists", "folders")
-    val songs = if (isGroup) emptyList() else songsFor(vm, r)
+    val songs = remember(r, vm.songs, vm.likes, vm.playlists, vm.history, vm.sort) { if (isGroup) emptyList() else songsFor(vm, r) }
+    var sortOpen by remember { mutableStateOf(false) }
     val playlist = if (r.type == "playlist") vm.playlists.find { it.id == r.key } else null
     var confirmDeletePl by remember { mutableStateOf(false) }
 
@@ -939,7 +960,9 @@ private fun RouteScreen(
             Spacer(Modifier.height(6.dp))
             Text(r.title, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
         }
-        if (isGroup) {
+        if (r.type == "stats") {
+            item { StatsPanel(vm, onArtist = { onOpen(Route("artist", it, it)) }, onMenu = onMenu) }
+        } else if (isGroup) {
             val rows: List<Triple<String, String, Route>> = when (r.type) {
                 "albums" -> vm.songs.groupBy { it.albumId }.values.sortedBy { it.first().album.lowercase() }
                     .map { g -> Triple(g.first().album, "${g.first().artist} · ${g.size} canciones", Route("album", g.first().albumId.toString(), g.first().album)) }
@@ -995,6 +1018,16 @@ private fun RouteScreen(
                 if (playlist != null) {
                     TextButton(onClick = { confirmDeletePl = true }) { Text("Borrar playlist", color = c.primary) }
                 } else Spacer(Modifier.height(8.dp))
+                if (r.type in SORTABLE && songs.size > 1) {
+                    Row(
+                        Modifier.clip(RoundedCornerShape(22.dp)).clickable { sortOpen = true }.heightIn(min = 44.dp).padding(end = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.SwapVert, null, tint = c.primary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Ordenar: ${SORTS.first { it.first == vm.sort }.second}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
                 if (songs.isEmpty()) {
                     EmptyMessage(
                         when (r.type) {
@@ -1013,6 +1046,16 @@ private fun RouteScreen(
                     onMore = { onMenu(s) },
                     selecting = selecting, selected = s.id in selected, onLongClick = { onToggle(s.id) },
                 )
+            }
+        }
+    }
+
+    if (sortOpen) {
+        ModalBottomSheet(onDismissRequest = { sortOpen = false }) {
+            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+                Text("Ordenar por", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                SORTS.forEach { (k, n) -> CheckItem(n, vm.sort == k) { vm.changeSort(k); sortOpen = false } }
             }
         }
     }
@@ -1045,7 +1088,7 @@ private fun SettingsScreen(
         else -> "Apagado"
     }
     val eqText = if (vm.eqPreset < 0) "Apagado" else vm.eqNames().getOrNull(vm.eqPreset) ?: "Normal"
-    val themeText = when (vm.theme) { "light" -> "Claro"; "dark" -> "Oscuro"; else -> "Automático" }
+    val themeText = when (vm.theme) { "light" -> "Claro"; "dark" -> "Oscuro"; else -> "Auto" }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 16.dp, bottom = 24.dp)) {
         Text("Ajustes", fontSize = 30.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
@@ -1055,13 +1098,14 @@ private fun SettingsScreen(
         }
         SettingsGroup("Tu música") {
             SettingRow(Icons.Rounded.Refresh, "Buscar música nueva") { vm.load() }
+            SettingRow(Icons.AutoMirrored.Rounded.Subject, "Buscar letras que faltan") { vm.allLyrics() }
             SettingRow(Icons.Rounded.Visibility, "Mostrar canciones quitadas", vm.hiddenCount.toString(), onClick = onHidden)
             SettingRow(Icons.Rounded.Upload, "Respaldar playlists y favoritos", onClick = onExport)
             SettingRow(Icons.Rounded.Restore, "Recuperar un respaldo", last = true, onClick = onImport)
         }
         SettingsGroup("General") {
             SettingRow(Icons.Rounded.Person, "Perfil", vm.profileName, onClick = onProfile)
-            SettingRow(Icons.Rounded.Contrast, "Tema", themeText, onClick = onTheme)
+            SettingRow(Icons.Rounded.Contrast, "Apariencia", "${paletteOf(vm.color).name} · $themeText", onClick = onTheme)
             SettingRow(Icons.Rounded.Info, "Acerca de Disco", "v$version", last = true) { }
         }
     }
@@ -1199,10 +1243,11 @@ private fun BoxButton(icon: ImageVector, label: String, modifier: Modifier, onCl
 // ================= Letra =================
 
 @Composable
-private fun LyricsScreen(vm: MusicViewModel, backdrop: Brush, onClose: () -> Unit, onEdit: () -> Unit) {
+private fun LyricsScreen(vm: MusicViewModel, backdrop: Brush, onClose: () -> Unit, onEdit: () -> Unit, onFind: () -> Unit, onSync: () -> Unit) {
     val song = vm.current ?: return
     val c = MaterialTheme.colorScheme
     val raw = vm.lyricsFor(song.id)
+    LaunchedEffect(song.id) { vm.autoLyrics(song) }
     val lines = remember(raw) { raw?.let { parseLyrics(it) } ?: emptyList() }
     val synced = lines.isNotEmpty() && lines.first().timeMs >= 0
     val currentIndex = if (synced) lines.indexOfLast { it.timeMs <= vm.position + 300 } else -1
@@ -1220,17 +1265,19 @@ private fun LyricsScreen(vm: MusicViewModel, backdrop: Brush, onClose: () -> Uni
         }
         if (lines.isEmpty()) {
             Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Esta canción no tiene letra", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (vm.lyricsLoading == song.id) "Buscando la letra…" else "Sin letra todavía", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
-                Text("Puedes pegarla tú. Si trae tiempos como [01:23.45], avanzará sola con la música.",
+                Text("Búscala en internet o pégala tú.",
                     textAlign = TextAlign.Center, color = c.onSurfaceVariant, fontSize = 15.sp)
                 Spacer(Modifier.height(18.dp))
-                Pill("Agregar letra", Icons.Rounded.Edit, primary = true, onClick = onEdit)
+                Pill("Buscar letra", Icons.Rounded.Search, primary = true, onClick = onFind)
+                Spacer(Modifier.height(10.dp))
+                Pill("Pegar letra", Icons.Rounded.Edit, primary = false, onClick = onEdit)
             }
         } else {
-            if (synced) {
-                Text("Sincronizada", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.primary,
-                    modifier = Modifier.padding(top = 10.dp).clip(RoundedCornerShape(10.dp)).background(c.primaryContainer).padding(horizontal = 8.dp, vertical = 3.dp))
+            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LyricChip(Icons.Rounded.Sync, if (synced) "Volver a sincronizar" else "Sincronizar tocando", main = !synced, onClick = onSync)
+                LyricChip(Icons.Rounded.Search, "Buscar otra", main = false, onClick = onFind)
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 itemsIndexed(lines) { i, line ->
@@ -1269,6 +1316,20 @@ private fun LyricsScreen(vm: MusicViewModel, backdrop: Brush, onClose: () -> Uni
     }
 }
 
+@Composable
+private fun LyricChip(icon: ImageVector, label: String, main: Boolean, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Row(
+        Modifier.height(44.dp).clip(RoundedCornerShape(22.dp)).background(if (main) c.primary else c.surfaceVariant).clickable(onClick = onClick).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val ink = if (main) c.onPrimary else c.onBackground
+        Icon(icon, null, tint = ink, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
+    }
+}
+
 // ================= Permiso =================
 
 @Composable
@@ -1282,7 +1343,7 @@ fun PermissionScreen(onAsk: () -> Unit, onSettings: () -> Unit) {
         Text("Disco", fontSize = 30.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Para mostrar tus canciones, la app necesita permiso para leer la música de tu teléfono. No sube nada a internet.",
+            "Para mostrar tus canciones, la app necesita permiso para leer la música de tu teléfono. Tus canciones nunca se suben a internet.",
             textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp,
         )
         Spacer(Modifier.height(24.dp))

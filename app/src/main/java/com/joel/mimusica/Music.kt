@@ -180,6 +180,16 @@ class Store(context: Context) {
         get() = prefs.getString("theme", "auto") ?: "auto"
         set(v) { prefs.edit().putString("theme", v).apply() }
 
+    /** Color de la app: "rojo", "noche", "menta", "uva", "tarde" o "vino". */
+    var color: String
+        get() = prefs.getString("color", "rojo") ?: "rojo"
+        set(v) { prefs.edit().putString("color", v).apply() }
+
+    /** Orden de las listas: "az", "artist", "new", "dur" o "plays". */
+    var sort: String
+        get() = prefs.getString("sort", "az") ?: "az"
+        set(v) { prefs.edit().putString("sort", v).apply() }
+
     var eqPreset: Int
         get() = prefs.getInt("eq_preset", -1)
         set(v) { prefs.edit().putInt("eq_preset", v).apply() }

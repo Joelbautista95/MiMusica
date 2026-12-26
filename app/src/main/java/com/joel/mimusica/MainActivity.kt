@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            MiMusicaTheme(vm.theme) {
+            MiMusicaTheme(vm.theme, vm.color) {
                 // Surface da el color de texto e íconos correcto en modo claro y oscuro.
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     PermissionGate(vm)
