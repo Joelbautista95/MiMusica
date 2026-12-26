@@ -2,6 +2,7 @@
 # Instala Disco en el teléfono virtual, lo recorre y guarda capturas.
 adb root; sleep 3; adb wait-for-device
 adb shell settings put global hidden_api_policy 1
+adb shell settings put global hide_error_dialogs 1
 until adb shell ls /sdcard/Music >/dev/null 2>&1; do sleep 2; done
 for f in uno dos tres; do adb push $f.mp3 /storage/emulated/0/Music/$f.mp3; done
 # Pide a Android que registre las canciones y espera a que aparezcan.

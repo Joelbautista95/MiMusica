@@ -33,6 +33,7 @@ class RecorridoTest {
     fun recorrido() {
         Configurator.getInstance().waitForIdleTimeout = 0
         val store = Store(ctx)
+        d.findObject(By.text("Wait"))?.click()
         ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         find(By.textStartsWith("Buen"), 40_000, "saludo")
         find(By.text("Tu resumen"))
